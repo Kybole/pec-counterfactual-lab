@@ -720,6 +720,19 @@ git commit -m "feat: add source provenance manifests"
 - Consumes: Python `date`, source roots.
 - Produces: `ArchiveSpec`, `nemde_daily_archive()`, `mms_monthly_archive()`, `milestone1_archive_specs()`, `archive_path()`, `download_immutable()`.
 
+**Approved publication amendment after Task 3 breaker review:**
+
+The immutable raw-cache publication contract is clarified as follows:
+
+- download completely into a unique temporary file in the same raw-cache directory/filesystem as the final target;
+- close/finish the staged file before publication;
+- publish with `os.link(staged_path, target_path)` as the atomic no-clobber operation;
+- do not use a pre-publication `target.exists()` check as the concurrency control mechanism;
+- if `os.link()` succeeds, unlink the temporary pathname and never modify the published target afterward;
+- if `os.link()` fails because the destination already exists, compare the existing target checksum/content with the completed staged artifact; accept the existing immutable artifact only when identical, otherwise raise an explicit raw-cache conflict error while preserving the existing target unchanged;
+- if hard-link publication is unsupported or fails for any reason other than destination-exists, fail closed with an explicit publication error;
+- do not fall back to `os.replace`, ordinary rename with platform-dependent overwrite semantics, copy-to-target publication, file-locking libraries, platform-specific rename syscalls, or a generalized storage abstraction in Milestone 1.
+
 - [ ] **Step 1: Write exact URL-construction tests**
 
 Create `tests/unit/test_catalog.py`:
@@ -903,17 +916,28 @@ def milestone1_archive_specs(day: date) -> tuple[ArchiveSpec, ...]:
     )
 ```
 
-- [ ] **Step 5: Implement immutable streaming download with atomic rename**
+- [ ] **Step 5: Implement immutable streaming download with atomic no-clobber publication**
 
 Create `src/pec_lab/data/download.py`:
 
 ```python
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 from pec_lab.data.catalog import ArchiveSpec
+from pec_lab.data.manifest import sha256_file
+
+
+class RawCachePublicationError(RuntimeError):
+    pass
+
+
+class RawCacheConflictError(RawCachePublicationError):
+    pass
 
 
 def archive_path(spec: ArchiveSpec, raw_root: Path) -> Path:
@@ -924,13 +948,19 @@ def archive_path(spec: ArchiveSpec, raw_root: Path) -> Path:
     return raw_root / "aemo" / "mmsdm" / month / spec.filename
 
 
+def _unique_temp_path(directory: Path, target_name: str) -> Path:
+    descriptor, name = tempfile.mkstemp(prefix=f".{target_name}.", suffix=".part", dir=directory)
+    os.close(descriptor)
+    return Path(name)
+
+
 def download_immutable(spec: ArchiveSpec, raw_root: Path) -> Path:
     target = archive_path(spec, raw_root)
     if target.exists():
         return target
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_suffix(target.suffix + ".part")
+    partial = _unique_temp_path(target.parent, target.name)
     request = Request(spec.url, headers={"User-Agent": "pec-counterfactual-lab/0.1"})
 
     try:
@@ -940,10 +970,18 @@ def download_immutable(spec: ArchiveSpec, raw_root: Path) -> Path:
                 if not chunk:
                     break
                 output.write(chunk)
-        partial.replace(target)
-    except Exception:
+        try:
+            os.link(partial, target)
+        except FileExistsError:
+            if sha256_file(target) != sha256_file(partial):
+                raise RawCacheConflictError(f"Conflicting immutable raw cache artifact: {target}")
+            return target
+        except OSError as exc:
+            raise RawCachePublicationError(
+                f"Atomic no-clobber publication is unsupported for raw cache target: {target}"
+            ) from exc
+    finally:
         partial.unlink(missing_ok=True)
-        raise
 
     return target
 ```
