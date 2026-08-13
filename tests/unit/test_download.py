@@ -1,4 +1,6 @@
+import os
 from pathlib import Path
+import time
 
 import pytest
 
@@ -130,3 +132,91 @@ def test_download_publishes_when_hard_links_are_unsupported(tmp_path: Path, monk
     assert result == archive_path(spec, tmp_path)
     assert result.read_bytes() == b"downloaded"
     assert not list(tmp_path.rglob("*.part"))
+
+
+def test_fallback_reuses_target_created_during_promotion(tmp_path: Path, monkeypatch):
+    spec = ArchiveSpec(
+        source_family="AEMO NEMDE",
+        filename="source.zip",
+        url="https://example.invalid/source.zip",
+        coverage_start="2024-07-28",
+        coverage_end="2024-07-28",
+    )
+    target = archive_path(spec, tmp_path)
+
+    class DownloadResponse:
+        def __init__(self):
+            self.reads = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            self.reads += 1
+            return b"downloaded" if self.reads == 1 else b""
+
+    def unsupported_link(*args, **kwargs):
+        raise OSError("hard links unavailable")
+
+    def competing_rename(source, destination):
+        Path(destination).write_bytes(b"concurrent")
+        raise FileExistsError
+
+    monkeypatch.setattr("pec_lab.data.download.urlopen", lambda *args, **kwargs: DownloadResponse())
+    monkeypatch.setattr("pec_lab.data.download.os.link", unsupported_link)
+    monkeypatch.setattr("pec_lab.data.download.os.rename", competing_rename)
+
+    result = download_immutable(spec, tmp_path)
+
+    assert result == target
+    assert result.read_bytes() == b"concurrent"
+    assert not list(tmp_path.rglob("*.part"))
+
+
+def test_fallback_recovers_from_an_aged_lock_without_a_target(tmp_path: Path, monkeypatch):
+    spec = ArchiveSpec(
+        source_family="AEMO NEMDE",
+        filename="source.zip",
+        url="https://example.invalid/source.zip",
+        coverage_start="2024-07-28",
+        coverage_end="2024-07-28",
+    )
+    target = archive_path(spec, tmp_path)
+    target.parent.mkdir(parents=True)
+    lock = target.with_suffix(target.suffix + ".lock")
+    lock.write_bytes(b"stale")
+    stale_at = time.time() - 301
+    os.utime(lock, (stale_at, stale_at))
+
+    class DownloadResponse:
+        def __init__(self):
+            self.reads = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            self.reads += 1
+            return b"downloaded" if self.reads == 1 else b""
+
+    def unsupported_link(*args, **kwargs):
+        raise OSError("hard links unavailable")
+
+    def fail_sleep(*args, **kwargs):
+        raise AssertionError("stale lock must be cleared without waiting")
+
+    monkeypatch.setattr("pec_lab.data.download.urlopen", lambda *args, **kwargs: DownloadResponse())
+    monkeypatch.setattr("pec_lab.data.download.os.link", unsupported_link)
+    monkeypatch.setattr("pec_lab.data.download.time.sleep", fail_sleep)
+
+    result = download_immutable(spec, tmp_path)
+
+    assert result == target
+    assert result.read_bytes() == b"downloaded"
+    assert not lock.exists()

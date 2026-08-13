@@ -8,6 +8,8 @@ from urllib.request import Request, urlopen
 
 from pec_lab.data.catalog import ArchiveSpec
 
+_STALE_LOCK_SECONDS = 300
+
 
 def archive_path(spec: ArchiveSpec, raw_root: Path) -> Path:
     if spec.source_family == "AEMO NEMDE":
@@ -25,13 +27,24 @@ def _publish_without_hard_links(partial: Path, target: Path) -> None:
         except FileExistsError:
             if target.exists():
                 return
+            try:
+                stale = time.time() - lock.stat().st_mtime >= _STALE_LOCK_SECONDS
+            except FileNotFoundError:
+                continue
+            if stale:
+                lock.unlink(missing_ok=True)
+                continue
             time.sleep(0.01)
         else:
             break
 
     try:
-        if not target.exists():
-            partial.replace(target)
+        if target.exists():
+            return
+        try:
+            os.rename(partial, target)
+        except FileExistsError:
+            return
     finally:
         os.close(descriptor)
         lock.unlink(missing_ok=True)
