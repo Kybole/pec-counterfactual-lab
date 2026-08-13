@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -14,6 +15,26 @@ def archive_path(spec: ArchiveSpec, raw_root: Path) -> Path:
         return raw_root / "aemo" / "nemde" / day / spec.filename
     month = spec.coverage_start[:7]
     return raw_root / "aemo" / "mmsdm" / month / spec.filename
+
+
+def _publish_without_hard_links(partial: Path, target: Path) -> None:
+    lock = target.with_suffix(target.suffix + ".lock")
+    while True:
+        try:
+            descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if target.exists():
+                return
+            time.sleep(0.01)
+        else:
+            break
+
+    try:
+        if not target.exists():
+            partial.replace(target)
+    finally:
+        os.close(descriptor)
+        lock.unlink(missing_ok=True)
 
 
 def download_immutable(spec: ArchiveSpec, raw_root: Path) -> Path:
@@ -40,6 +61,8 @@ def download_immutable(spec: ArchiveSpec, raw_root: Path) -> Path:
             os.link(partial, target)
         except FileExistsError:
             return target
+        except OSError:
+            _publish_without_hard_links(partial, target)
     finally:
         partial.unlink(missing_ok=True)
 

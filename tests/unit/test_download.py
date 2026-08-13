@@ -94,3 +94,39 @@ def test_final_target_created_during_download_is_reused_without_overwrite(tmp_pa
     assert result == target
     assert result.read_bytes() == b"concurrent"
     assert not list(tmp_path.rglob("*.part"))
+
+
+def test_download_publishes_when_hard_links_are_unsupported(tmp_path: Path, monkeypatch):
+    spec = ArchiveSpec(
+        source_family="AEMO NEMDE",
+        filename="source.zip",
+        url="https://example.invalid/source.zip",
+        coverage_start="2024-07-28",
+        coverage_end="2024-07-28",
+    )
+
+    class DownloadResponse:
+        def __init__(self):
+            self.reads = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            self.reads += 1
+            return b"downloaded" if self.reads == 1 else b""
+
+    def unsupported_link(*args, **kwargs):
+        raise OSError("hard links unavailable")
+
+    monkeypatch.setattr("pec_lab.data.download.urlopen", lambda *args, **kwargs: DownloadResponse())
+    monkeypatch.setattr("pec_lab.data.download.os.link", unsupported_link)
+
+    result = download_immutable(spec, tmp_path)
+
+    assert result == archive_path(spec, tmp_path)
+    assert result.read_bytes() == b"downloaded"
+    assert not list(tmp_path.rglob("*.part"))
