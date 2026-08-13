@@ -68,11 +68,6 @@ def _required_row(frame: pd.DataFrame, key_column: str, key: str, interval) -> p
     return matches.iloc[0]
 
 
-def _optional_row(frame: pd.DataFrame, key_column: str, key: str) -> pd.Series | None:
-    matches = frame.loc[frame[key_column].eq(key)]
-    return None if matches.empty else matches.iloc[0]
-
-
 def build_event_diagnostics(
     window: EventWindow,
     tables: EventTables,
@@ -99,8 +94,8 @@ def build_event_diagnostics(
 
         ic_rows = tables.interconnectors.loc[tables.interconnectors["settlementdate"].eq(interval)]
         heywood = _required_row(ic_rows, "interconnectorid", "V-SA", interval)
-        murraylink = _optional_row(ic_rows, "interconnectorid", "V-S-MNSP1")
-        vni = _optional_row(ic_rows, "interconnectorid", "VIC1-NSW1")
+        murraylink = _required_row(ic_rows, "interconnectorid", "V-S-MNSP1", interval)
+        vni = _required_row(ic_rows, "interconnectorid", "VIC1-NSW1", interval)
 
         constraint_rows = tables.constraints.loc[tables.constraints["settlementdate"].eq(interval)]
         binding = constraint_rows.loc[constraint_rows["marginalvalue"].fillna(0.0) > 1e-6]
@@ -140,15 +135,11 @@ def build_event_diagnostics(
             "heywood_headroom_mw": directional_headroom_mw(
                 heywood["mwflow"], heywood["exportlimit"], heywood["importlimit"]
             ),
-            "murraylink_flow_mw": murraylink["mwflow"] if murraylink is not None else np.nan,
-            "murraylink_headroom_mw": (
-                directional_headroom_mw(
-                    murraylink["mwflow"], murraylink["exportlimit"], murraylink["importlimit"]
-                )
-                if murraylink is not None
-                else np.nan
+            "murraylink_flow_mw": murraylink["mwflow"],
+            "murraylink_headroom_mw": directional_headroom_mw(
+                murraylink["mwflow"], murraylink["exportlimit"], murraylink["importlimit"]
             ),
-            "vni_flow_mw": vni["mwflow"] if vni is not None else np.nan,
+            "vni_flow_mw": vni["mwflow"],
             "binding_constraint_count": len(binding),
             "max_constraint_marginal_value": binding["marginalvalue"].max() if not binding.empty else 0.0,
             "sa_high_price_dispatch_mw": high_price_mw,

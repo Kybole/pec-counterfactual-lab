@@ -1,7 +1,9 @@
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from pec_lab.data.mms import load_event_tables
 from pec_lab.data.nemde import NemdeIntervalData
@@ -70,3 +72,45 @@ def test_event_diagnostics_combines_price_network_constraints_and_bid_exposure()
     assert first["max_constraint_marginal_value"] == 500.0
     assert first["sa_high_price_dispatch_mw"] == 30.0
     assert first["sa_max_dispatched_offer_price"] == 12000.0
+
+    second = frame.loc[window.intervals()[1]]
+    assert second["sa_rrp"] == 5000.0
+    assert second["murraylink_flow_mw"] == 25.0
+    assert second["murraylink_headroom_mw"] == 195.0
+    assert second["vni_flow_mw"] == -90.0
+    assert second["sa_high_price_dispatch_mw"] == 50.0
+    assert second["sa_max_dispatched_offer_price"] == 6000.0
+
+
+def test_event_diagnostics_rejects_missing_required_price():
+    window = EventWindow(date(2024, 7, 28), parse_hhmm("17:00"), parse_hhmm("17:05"))
+    tables = _tables(window)
+    prices = tables.prices.loc[
+        ~(
+            tables.prices["settlementdate"].eq(window.intervals()[0])
+            & tables.prices["regionid"].eq("NSW1")
+        )
+    ]
+
+    with pytest.raises(ValueError) as error:
+        build_event_diagnostics(window, replace(tables, prices=prices), FakeNemdeReader())
+
+    assert "NSW1" in str(error.value)
+    assert str(window.intervals()[0]) in str(error.value)
+
+
+def test_event_diagnostics_rejects_missing_required_interconnector():
+    window = EventWindow(date(2024, 7, 28), parse_hhmm("17:00"), parse_hhmm("17:05"))
+    tables = _tables(window)
+    interconnectors = tables.interconnectors.loc[
+        ~(
+            tables.interconnectors["settlementdate"].eq(window.intervals()[0])
+            & tables.interconnectors["interconnectorid"].eq("V-S-MNSP1")
+        )
+    ]
+
+    with pytest.raises(ValueError) as error:
+        build_event_diagnostics(window, replace(tables, interconnectors=interconnectors), FakeNemdeReader())
+
+    assert "V-S-MNSP1" in str(error.value)
+    assert str(window.intervals()[0]) in str(error.value)
