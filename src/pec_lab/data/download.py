@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -20,7 +22,11 @@ def download_immutable(spec: ArchiveSpec, raw_root: Path) -> Path:
         return target
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_suffix(target.suffix + ".part")
+    descriptor, partial_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".part", dir=target.parent
+    )
+    os.close(descriptor)
+    partial = Path(partial_name)
     request = Request(spec.url, headers={"User-Agent": "pec-counterfactual-lab/0.1"})
 
     try:
@@ -30,9 +36,11 @@ def download_immutable(spec: ArchiveSpec, raw_root: Path) -> Path:
                 if not chunk:
                     break
                 output.write(chunk)
-        partial.replace(target)
-    except Exception:
+        try:
+            os.link(partial, target)
+        except FileExistsError:
+            return target
+    finally:
         partial.unlink(missing_ok=True)
-        raise
 
     return target

@@ -1,6 +1,10 @@
 from datetime import date
 
-from pec_lab.data.catalog import milestone1_archive_specs, nemde_daily_archive
+from pec_lab.data.catalog import (
+    milestone1_archive_specs,
+    mms_monthly_archive,
+    nemde_daily_archive,
+)
 
 
 def test_nemde_daily_archive_matches_aemo_july_2024_path():
@@ -14,6 +18,19 @@ def test_nemde_daily_archive_matches_aemo_july_2024_path():
     )
     assert spec.coverage_start == "2024-07-28"
     assert spec.coverage_end == "2024-07-28"
+
+
+def test_mms_monthly_archive_matches_aemo_july_2024_path():
+    spec = mms_monthly_archive("DISPATCHPRICE", 2024, 7)
+
+    assert spec.filename == "PUBLIC_DVD_DISPATCHPRICE_202407010000.zip"
+    assert spec.url == (
+        "https://www.nemweb.com.au/Data_Archive/Wholesale_Electricity/"
+        "MMSDM/2024/MMSDM_2024_07/MMSDM_Historical_Data_SQLLoader/DATA/"
+        "PUBLIC_DVD_DISPATCHPRICE_202407010000.zip"
+    )
+    assert spec.coverage_start == "2024-07-01"
+    assert spec.coverage_end == "2024-07-31"
 
 
 def test_milestone1_catalog_contains_only_required_sources():

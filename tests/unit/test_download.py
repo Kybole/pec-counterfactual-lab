@@ -55,3 +55,42 @@ def test_partial_download_is_removed_on_failure(tmp_path: Path, monkeypatch):
         download_immutable(spec, tmp_path)
 
     assert not list(tmp_path.rglob("*.part"))
+
+
+def test_final_target_created_during_download_is_reused_without_overwrite(tmp_path: Path, monkeypatch):
+    spec = ArchiveSpec(
+        source_family="AEMO NEMDE",
+        filename="source.zip",
+        url="https://example.invalid/source.zip",
+        coverage_start="2024-07-28",
+        coverage_end="2024-07-28",
+    )
+    target = archive_path(spec, tmp_path)
+
+    class ConcurrentTargetResponse:
+        def __init__(self):
+            self.reads = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            self.reads += 1
+            if self.reads == 1:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"concurrent")
+                return b"downloaded"
+            return b""
+
+    monkeypatch.setattr(
+        "pec_lab.data.download.urlopen", lambda *args, **kwargs: ConcurrentTargetResponse()
+    )
+
+    result = download_immutable(spec, tmp_path)
+
+    assert result == target
+    assert result.read_bytes() == b"concurrent"
+    assert not list(tmp_path.rglob("*.part"))
