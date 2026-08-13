@@ -50,3 +50,14 @@ def test_manifest_uses_relative_paths_and_serialises_deterministically(tmp_path:
     assert payload["artifacts"][0]["relative_path"] == "aemo/sample.zip"
     assert payload["artifacts"][0]["sha256"] == hashlib.sha256(b"abc").hexdigest()
     assert payload["parser_version"] == "0.1.0"
+
+
+def test_manifest_uses_no_project_commit_when_git_is_unavailable(monkeypatch):
+    def unavailable_git(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr("pec_lab.data.manifest.subprocess.run", unavailable_git)
+
+    manifest = build_source_manifest("2024-07-28-sa-scarcity", [])
+
+    assert manifest.project_commit is None
