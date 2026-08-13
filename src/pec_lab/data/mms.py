@@ -12,6 +12,17 @@ import pandas as pd
 from pec_lab.domain.time import EventWindow, NEM_TZ
 
 
+MMS_RECORD_CONTRACTS = {
+    "DISPATCHPRICE": ("DISPATCH", "PRICE"),
+    "DISPATCHINTERCONNECTORRES": ("DISPATCH", "INTERCONNECTORRES"),
+    "DISPATCHCONSTRAINT": ("DISPATCH", "CONSTRAINT"),
+    "DISPATCHLOAD": ("DISPATCH", "UNIT_SOLUTION"),
+    "DISPATCHREGIONSUM": ("DISPATCH", "REGIONSUM"),
+    "DUDETAILSUMMARY": ("PARTICIPANT_REGISTRATION", "DUDETAILSUMMARY"),
+    "INTERCONNECTOR": ("MARKET_CONFIG", "INTERCONNECTOR"),
+}
+
+
 @dataclass(frozen=True)
 class EventTables:
     prices: pd.DataFrame
@@ -24,6 +35,7 @@ class EventTables:
 
 
 def parse_mms_zip(path: Path, table_name: str) -> pd.DataFrame:
+    record_contract = MMS_RECORD_CONTRACTS[table_name]
     with ZipFile(path) as archive:
         csv_names = [name for name in archive.namelist() if name.upper().endswith(".CSV")]
         if len(csv_names) != 1:
@@ -35,9 +47,9 @@ def parse_mms_zip(path: Path, table_name: str) -> pd.DataFrame:
             for row in rows:
                 if len(row) < 4:
                     continue
-                if row[0] == "I" and row[2] == table_name:
+                if row[0] == "I" and (row[1], row[2]) == record_contract:
                     header = row[4:]
-                elif row[0] == "D" and row[2] == table_name:
+                elif row[0] == "D" and (row[1], row[2]) == record_contract:
                     if header is None:
                         raise ValueError(f"Data row encountered before header in {path.name}")
                     data.append(row[4:])
@@ -104,7 +116,9 @@ def load_event_tables(paths_by_table: Mapping[str, Path], window: EventWindow) -
     ].copy()
     duid_regions = active.loc[:, ["duid", "regionid"]].drop_duplicates("duid")
 
-    interconnector_definitions = raw["INTERCONNECTOR"].rename(columns=str.lower)
+    interconnector_definitions = raw["INTERCONNECTOR"].rename(
+        columns={"REGIONFROM": "FROMREGION", "REGIONTO": "TOREGION"}
+    ).rename(columns=str.lower)
     interconnector_definitions = interconnector_definitions.loc[
         :, ["interconnectorid", "fromregion", "toregion"]
     ].drop_duplicates("interconnectorid")
