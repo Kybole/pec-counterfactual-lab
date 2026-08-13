@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -8,7 +9,8 @@ from urllib.request import Request, urlopen
 
 from pec_lab.data.catalog import ArchiveSpec
 
-_STALE_LOCK_SECONDS = 300
+_LOCK_ATTEMPTS = 100
+_LOCK_RETRY_SECONDS = 0.01
 
 
 def archive_path(spec: ArchiveSpec, raw_root: Path) -> Path:
@@ -21,28 +23,24 @@ def archive_path(spec: ArchiveSpec, raw_root: Path) -> Path:
 
 def _publish_without_hard_links(partial: Path, target: Path) -> None:
     lock = target.with_suffix(target.suffix + ".lock")
-    while True:
+    for _ in range(_LOCK_ATTEMPTS):
         try:
             descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             if target.exists():
                 return
-            try:
-                stale = time.time() - lock.stat().st_mtime >= _STALE_LOCK_SECONDS
-            except FileNotFoundError:
-                continue
-            if stale:
-                lock.unlink(missing_ok=True)
-                continue
-            time.sleep(0.01)
+            time.sleep(_LOCK_RETRY_SECONDS)
         else:
             break
-
-    try:
+    else:
         if target.exists():
             return
+        raise TimeoutError(f"timed out waiting for publication lock: {lock}")
+
+    try:
         try:
-            os.rename(partial, target)
+            with partial.open("rb") as source, target.open("xb") as output:
+                shutil.copyfileobj(source, output, length=1024 * 1024)
         except FileExistsError:
             return
     finally:

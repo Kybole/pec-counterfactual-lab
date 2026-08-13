@@ -134,7 +134,9 @@ def test_download_publishes_when_hard_links_are_unsupported(tmp_path: Path, monk
     assert not list(tmp_path.rglob("*.part"))
 
 
-def test_fallback_reuses_target_created_during_promotion(tmp_path: Path, monkeypatch):
+def test_fallback_does_not_replace_target_hidden_by_stale_exists_check(
+    tmp_path: Path, monkeypatch
+):
     spec = ArchiveSpec(
         source_family="AEMO NEMDE",
         filename="source.zip",
@@ -143,6 +145,8 @@ def test_fallback_reuses_target_created_during_promotion(tmp_path: Path, monkeyp
         coverage_end="2024-07-28",
     )
     target = archive_path(spec, tmp_path)
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"concurrent")
 
     class DownloadResponse:
         def __init__(self):
@@ -161,13 +165,18 @@ def test_fallback_reuses_target_created_during_promotion(tmp_path: Path, monkeyp
     def unsupported_link(*args, **kwargs):
         raise OSError("hard links unavailable")
 
-    def competing_rename(source, destination):
-        Path(destination).write_bytes(b"concurrent")
-        raise FileExistsError
+    real_exists = Path.exists
+
+    def stale_target_observation(path):
+        # Model a target appearing after an existence check on a replace-capable platform.
+        if path == target:
+            return False
+        return real_exists(path)
 
     monkeypatch.setattr("pec_lab.data.download.urlopen", lambda *args, **kwargs: DownloadResponse())
     monkeypatch.setattr("pec_lab.data.download.os.link", unsupported_link)
-    monkeypatch.setattr("pec_lab.data.download.os.rename", competing_rename)
+    monkeypatch.setattr("pec_lab.data.download.os.rename", os.replace)
+    monkeypatch.setattr(Path, "exists", stale_target_observation)
 
     result = download_immutable(spec, tmp_path)
 
@@ -176,7 +185,7 @@ def test_fallback_reuses_target_created_during_promotion(tmp_path: Path, monkeyp
     assert not list(tmp_path.rglob("*.part"))
 
 
-def test_fallback_recovers_from_an_aged_lock_without_a_target(tmp_path: Path, monkeypatch):
+def test_fallback_does_not_steal_an_aged_lock_without_a_target(tmp_path: Path, monkeypatch):
     spec = ArchiveSpec(
         source_family="AEMO NEMDE",
         filename="source.zip",
@@ -208,15 +217,13 @@ def test_fallback_recovers_from_an_aged_lock_without_a_target(tmp_path: Path, mo
     def unsupported_link(*args, **kwargs):
         raise OSError("hard links unavailable")
 
-    def fail_sleep(*args, **kwargs):
-        raise AssertionError("stale lock must be cleared without waiting")
-
     monkeypatch.setattr("pec_lab.data.download.urlopen", lambda *args, **kwargs: DownloadResponse())
     monkeypatch.setattr("pec_lab.data.download.os.link", unsupported_link)
-    monkeypatch.setattr("pec_lab.data.download.time.sleep", fail_sleep)
+    monkeypatch.setattr("pec_lab.data.download.time.sleep", lambda *args, **kwargs: None)
 
-    result = download_immutable(spec, tmp_path)
+    with pytest.raises(TimeoutError, match="publication lock"):
+        download_immutable(spec, tmp_path)
 
-    assert result == target
-    assert result.read_bytes() == b"downloaded"
-    assert not lock.exists()
+    assert not target.exists()
+    assert lock.read_bytes() == b"stale"
+    assert not list(tmp_path.rglob("*.part"))
