@@ -134,6 +134,94 @@ def test_download_publishes_when_hard_links_are_unsupported(tmp_path: Path, monk
     assert not list(tmp_path.rglob("*.part"))
 
 
+def test_fallback_target_is_hidden_until_copy_completes(tmp_path: Path, monkeypatch):
+    spec = ArchiveSpec(
+        source_family="AEMO NEMDE",
+        filename="source.zip",
+        url="https://example.invalid/source.zip",
+        coverage_start="2024-07-28",
+        coverage_end="2024-07-28",
+    )
+    target = archive_path(spec, tmp_path)
+
+    class DownloadResponse:
+        def __init__(self):
+            self.reads = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            self.reads += 1
+            return b"downloaded" if self.reads == 1 else b""
+
+    def unsupported_link(*args, **kwargs):
+        raise OSError("hard links unavailable")
+
+    def copy_while_observing_target(source, output, length):
+        output.write(b"down")
+        output.flush()
+        assert not target.exists()
+        output.write(b"loaded")
+
+    monkeypatch.setattr("pec_lab.data.download.urlopen", lambda *args, **kwargs: DownloadResponse())
+    monkeypatch.setattr("pec_lab.data.download.os.link", unsupported_link)
+    monkeypatch.setattr(
+        "pec_lab.data.download.shutil.copyfileobj", copy_while_observing_target
+    )
+
+    result = download_immutable(spec, tmp_path)
+
+    assert result == target
+    assert result.read_bytes() == b"downloaded"
+
+
+def test_fallback_copy_failure_leaves_no_published_artifact(tmp_path: Path, monkeypatch):
+    spec = ArchiveSpec(
+        source_family="AEMO NEMDE",
+        filename="source.zip",
+        url="https://example.invalid/source.zip",
+        coverage_start="2024-07-28",
+        coverage_end="2024-07-28",
+    )
+    target = archive_path(spec, tmp_path)
+
+    class DownloadResponse:
+        def __init__(self):
+            self.reads = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            self.reads += 1
+            return b"downloaded" if self.reads == 1 else b""
+
+    def unsupported_link(*args, **kwargs):
+        raise OSError("hard links unavailable")
+
+    def interrupted_copy(source, output, length):
+        output.write(b"truncated")
+        output.flush()
+        raise OSError("copy interrupted")
+
+    monkeypatch.setattr("pec_lab.data.download.urlopen", lambda *args, **kwargs: DownloadResponse())
+    monkeypatch.setattr("pec_lab.data.download.os.link", unsupported_link)
+    monkeypatch.setattr("pec_lab.data.download.shutil.copyfileobj", interrupted_copy)
+
+    with pytest.raises(OSError, match="copy interrupted"):
+        download_immutable(spec, tmp_path)
+
+    assert not target.exists()
+    assert not list(target.parent.iterdir())
+
+
 def test_fallback_does_not_replace_target_hidden_by_stale_exists_check(
     tmp_path: Path, monkeypatch
 ):

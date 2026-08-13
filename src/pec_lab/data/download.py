@@ -37,13 +37,33 @@ def _publish_without_hard_links(partial: Path, target: Path) -> None:
             return
         raise TimeoutError(f"timed out waiting for publication lock: {lock}")
 
+    publish: Path | None = None
     try:
         try:
-            with partial.open("rb") as source, target.open("xb") as output:
-                shutil.copyfileobj(source, output, length=1024 * 1024)
-        except FileExistsError:
+            target.stat()
+        except FileNotFoundError:
+            pass
+        else:
+            return
+
+        publish_descriptor, publish_name = tempfile.mkstemp(
+            prefix=f".{target.name}.", suffix=".publish", dir=target.parent
+        )
+        os.close(publish_descriptor)
+        publish = Path(publish_name)
+
+        with partial.open("rb") as source, publish.open("wb") as output:
+            shutil.copyfileobj(source, output, length=1024 * 1024)
+
+        try:
+            target.stat()
+        except FileNotFoundError:
+            os.replace(publish, target)
+        else:
             return
     finally:
+        if publish is not None:
+            publish.unlink(missing_ok=True)
         os.close(descriptor)
         lock.unlink(missing_ok=True)
 
