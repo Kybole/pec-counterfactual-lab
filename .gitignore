@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.coverage
+htmlcov/
+*.pyc
+*.pyo
+*.egg-info/
+
+data/raw/*
+!data/raw/.gitkeep
+data/cache/*
+!data/cache/.gitkeep
+data/canonical/*
+!data/canonical/.gitkeep
+
+# Scenario definitions and compact selected-interval fixtures are committed;
+# no blanket scenarios/ ignore rule.

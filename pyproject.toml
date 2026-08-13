@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pec-counterfactual-lab"
+version = "0.1.0"
+description = "Source-backed NEM historical reconstruction and Project EnergyConnect counterfactual research tools"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "nempy>=3.0,<4",
+  "pandas>=2.2,<3",
+  "pyarrow>=17",
+  "PyYAML>=6.0,<7",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8,<9",
+  "pytest-cov>=5,<7",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+  "real_aemo: requires live AEMO/NEMWeb access and downloads real market data",
+]
