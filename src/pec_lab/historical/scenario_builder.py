@@ -36,7 +36,14 @@ def _sha256(path: Path) -> str:
 def _same_tree(left: Path, right: Path) -> bool:
     left_files = sorted(path.relative_to(left) for path in left.rglob("*") if path.is_file())
     right_files = sorted(path.relative_to(right) for path in right.rglob("*") if path.is_file())
-    return left_files == right_files and all(_sha256(left / rel) == _sha256(right / rel) for rel in left_files)
+    left_dirs = sorted(path.relative_to(left) for path in left.rglob("*") if path.is_dir())
+    right_dirs = sorted(path.relative_to(right) for path in right.rglob("*") if path.is_dir())
+    return (
+        bool(left_files)
+        and left_files == right_files
+        and left_dirs == right_dirs
+        and all(_sha256(left / rel) == _sha256(right / rel) for rel in left_files)
+    )
 
 
 def _install_frozen_tree(staged: Path, target: Path) -> None:
@@ -100,7 +107,7 @@ def write_scenario_fixture(
             "selector_version": SELECTOR_VERSION,
             "score": selection.score,
             "reason": selection.reason,
-            "top_candidates": _json_records(selection.top_candidates),
+            "top_candidates": _json_records(selection.top_candidates.head(5)),
         })
         diagnostics.intervals.to_parquet(staged / "diagnostics.parquet", index=False)
 
