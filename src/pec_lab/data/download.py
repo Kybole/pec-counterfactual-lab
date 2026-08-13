@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import os
-import shutil
 import tempfile
-import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 from pec_lab.data.catalog import ArchiveSpec
+from pec_lab.data.manifest import sha256_file
 
-_LOCK_ATTEMPTS = 100
-_LOCK_RETRY_SECONDS = 0.01
+
+class RawCachePublicationError(RuntimeError):
+    pass
+
+
+class RawCacheConflictError(RawCachePublicationError):
+    pass
 
 
 def archive_path(spec: ArchiveSpec, raw_root: Path) -> Path:
@@ -19,53 +23,6 @@ def archive_path(spec: ArchiveSpec, raw_root: Path) -> Path:
         return raw_root / "aemo" / "nemde" / day / spec.filename
     month = spec.coverage_start[:7]
     return raw_root / "aemo" / "mmsdm" / month / spec.filename
-
-
-def _publish_without_hard_links(partial: Path, target: Path) -> None:
-    lock = target.with_suffix(target.suffix + ".lock")
-    for _ in range(_LOCK_ATTEMPTS):
-        try:
-            descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            if target.exists():
-                return
-            time.sleep(_LOCK_RETRY_SECONDS)
-        else:
-            break
-    else:
-        if target.exists():
-            return
-        raise TimeoutError(f"timed out waiting for publication lock: {lock}")
-
-    publish: Path | None = None
-    try:
-        try:
-            target.stat()
-        except FileNotFoundError:
-            pass
-        else:
-            return
-
-        publish_descriptor, publish_name = tempfile.mkstemp(
-            prefix=f".{target.name}.", suffix=".publish", dir=target.parent
-        )
-        os.close(publish_descriptor)
-        publish = Path(publish_name)
-
-        with partial.open("rb") as source, publish.open("wb") as output:
-            shutil.copyfileobj(source, output, length=1024 * 1024)
-
-        try:
-            target.stat()
-        except FileNotFoundError:
-            os.replace(publish, target)
-        else:
-            return
-    finally:
-        if publish is not None:
-            publish.unlink(missing_ok=True)
-        os.close(descriptor)
-        lock.unlink(missing_ok=True)
 
 
 def download_immutable(spec: ArchiveSpec, raw_root: Path) -> Path:
@@ -91,9 +48,14 @@ def download_immutable(spec: ArchiveSpec, raw_root: Path) -> Path:
         try:
             os.link(partial, target)
         except FileExistsError:
-            return target
-        except OSError:
-            _publish_without_hard_links(partial, target)
+            if sha256_file(target) != sha256_file(partial):
+                raise RawCacheConflictError(
+                    f"Conflicting immutable raw cache artifact: {target}"
+                )
+        except OSError as exc:
+            raise RawCachePublicationError(
+                f"Atomic no-clobber publication failed for raw cache target: {target}"
+            ) from exc
     finally:
         partial.unlink(missing_ok=True)
 
