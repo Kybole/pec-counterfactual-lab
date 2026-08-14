@@ -45,7 +45,13 @@ def test_scenario_builder_writes_compact_selected_interval_fixture(tmp_path: Pat
         constraint_interconnector_lhs=pd.DataFrame(),
         constraint_region_lhs=pd.DataFrame(),
     )
-    manifest = SourceManifest("2024-07-28-sa-scarcity", "0.1.0", None, ())
+    manifest = SourceManifest(
+        event_id="2024-07-28-sa-scarcity",
+        parser_version="0.1.0",
+        nempy_version="test",
+        project_commit=None,
+        artifacts=(),
+    )
 
     folder = write_scenario_fixture(
         "2024-07-28-sa-scarcity", window, selection, diagnostics, tables, nemde, manifest, tmp_path
@@ -99,7 +105,13 @@ def _scenario_inputs(top_candidates: pd.DataFrame | None = None):
         constraint_interconnector_lhs=pd.DataFrame(),
         constraint_region_lhs=pd.DataFrame(),
     )
-    manifest = SourceManifest("2024-07-28-sa-scarcity", "0.1.0", None, ())
+    manifest = SourceManifest(
+        event_id="2024-07-28-sa-scarcity",
+        parser_version="0.1.0",
+        nempy_version="test",
+        project_commit=None,
+        artifacts=(),
+    )
     return window, selection, diagnostics, tables, nemde, manifest
 
 

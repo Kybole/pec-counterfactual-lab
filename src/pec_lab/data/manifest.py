@@ -4,7 +4,9 @@ import hashlib
 import json
 import subprocess
 from datetime import datetime, timezone
+from importlib.metadata import version
 from pathlib import Path
+from subprocess import CompletedProcess
 from typing import Sequence
 
 from pec_lab import __version__
@@ -15,6 +17,7 @@ from pec_lab.domain.provenance import SourceArtifact, SourceManifest
 # broader than a hand-maintained import graph, and pyproject records runtime
 # dependency constraints that can affect generated Parquet bytes.
 GENERATION_INPUT_PATHS = ("pyproject.toml", "src/pec_lab")
+GENERATION_INPUT_PATHSPECS = tuple(f":(top){path}" for path in GENERATION_INPUT_PATHS)
 
 
 def sha256_file(path: Path) -> str:
@@ -25,7 +28,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _run_git(repo_root: Path, *args: str):
+def _run_git(repo_root: Path, *args: str) -> CompletedProcess[str] | None:
     try:
         return subprocess.run(
             ["git", *args],
@@ -38,21 +41,54 @@ def _run_git(repo_root: Path, *args: str):
         return None
 
 
+def _git_repository_root(start: Path) -> Path | None:
+    result = _run_git(start, "rev-parse", "--show-toplevel")
+    if result is None:
+        return None
+    if result.returncode != 0:
+        detail = result.stderr.strip() or "unknown Git error"
+        raise RuntimeError(f"Cannot resolve Git repository: {detail}")
+    root = result.stdout.strip()
+    if not root:
+        raise RuntimeError("Cannot resolve Git repository: empty repository root")
+    return Path(root)
+
+
+def _require_git_result(
+    result: CompletedProcess[str] | None,
+    operation: str,
+) -> CompletedProcess[str] | None:
+    if result is None:
+        return None
+    if result.returncode != 0:
+        detail = result.stderr.strip() or "unknown Git error"
+        raise RuntimeError(f"Cannot {operation}: {detail}")
+    return result
+
+
 def generation_code_commit(repo_root: Path | None = None) -> str | None:
     """Return the latest commit touching the declared generation inputs."""
-    root = Path.cwd() if repo_root is None else repo_root
-    result = _run_git(
-        root,
-        "log",
-        "-1",
-        "--format=%H",
-        "--",
-        *GENERATION_INPUT_PATHS,
+    start = Path.cwd() if repo_root is None else repo_root
+    root = _git_repository_root(start)
+    if root is None:
+        return None
+    result = _require_git_result(
+        _run_git(
+            root,
+            "log",
+            "-1",
+            "--format=%H",
+            "--",
+            *GENERATION_INPUT_PATHSPECS,
+        ),
+        "identify the generation-code commit",
     )
-    if result is None or result.returncode != 0:
+    if result is None:
         return None
     commit = result.stdout.strip()
-    return commit or None
+    if not commit:
+        raise RuntimeError("Cannot identify the generation-code commit: no matching commit")
+    return commit
 
 
 def assert_clean_generation_inputs(repo_root: Path | None = None) -> None:
@@ -61,16 +97,22 @@ def assert_clean_generation_inputs(repo_root: Path | None = None) -> None:
     Git-unavailable environments retain the established nullable provenance
     behavior because neither a commit nor reliable dirty-state evidence exists.
     """
-    root = Path.cwd() if repo_root is None else repo_root
-    result = _run_git(
-        root,
-        "status",
-        "--porcelain=v1",
-        "--untracked-files=all",
-        "--",
-        *GENERATION_INPUT_PATHS,
+    start = Path.cwd() if repo_root is None else repo_root
+    root = _git_repository_root(start)
+    if root is None:
+        return
+    result = _require_git_result(
+        _run_git(
+            root,
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--",
+            *GENERATION_INPUT_PATHSPECS,
+        ),
+        "verify clean generation inputs",
     )
-    if result is None or result.returncode != 0:
+    if result is None:
         return
     dirty = result.stdout.strip()
     if dirty:
@@ -101,6 +143,7 @@ def build_source_manifest(
     return SourceManifest(
         event_id=event_id,
         parser_version=__version__,
+        nempy_version=version("nempy"),
         project_commit=generation_code_commit(repo_root),
         artifacts=tuple(sorted(artifacts, key=lambda item: item.filename)),
     )

@@ -18,6 +18,7 @@ class SourceArtifact:
 class SourceManifest:
     event_id: str
     parser_version: str
+    nempy_version: str
     project_commit: str | None
     artifacts: tuple[SourceArtifact, ...]
 
@@ -25,6 +26,7 @@ class SourceManifest:
         return {
             "event_id": self.event_id,
             "parser_version": self.parser_version,
+            "nempy_version": self.nempy_version,
             "project_commit": self.project_commit,
             "artifacts": [asdict(item) for item in self.artifacts],
         }

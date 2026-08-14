@@ -2,7 +2,10 @@ import hashlib
 import json
 import subprocess
 from dataclasses import dataclass
+from importlib.metadata import version
 from pathlib import Path
+
+import pytest
 
 from pec_lab.data.manifest import (
     assert_clean_generation_inputs,
@@ -43,8 +46,8 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _generation_repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "repo"
+def _generation_repo(tmp_path: Path, name: str = "repo") -> Path:
+    repo = tmp_path / name
     package = repo / "src" / "pec_lab"
     package.mkdir(parents=True)
     (repo / "pyproject.toml").write_text("[project]\nname = 'test'\n", encoding="utf-8")
@@ -85,6 +88,7 @@ def test_manifest_uses_relative_paths_and_serialises_deterministically(tmp_path:
     assert payload["artifacts"][0]["relative_path"] == "aemo/sample.zip"
     assert payload["artifacts"][0]["sha256"] == hashlib.sha256(b"abc").hexdigest()
     assert payload["parser_version"] == "0.1.0"
+    assert payload["nempy_version"] == version("nempy")
 
 
 def test_manifest_uses_no_project_commit_when_git_is_unavailable(monkeypatch):
@@ -96,6 +100,35 @@ def test_manifest_uses_no_project_commit_when_git_is_unavailable(monkeypatch):
     manifest = build_source_manifest("2024-07-28-sa-scarcity", [])
 
     assert manifest.project_commit is None
+
+
+def test_manifest_records_installed_nempy_version():
+    manifest = build_source_manifest("2024-07-28-sa-scarcity", [])
+
+    assert manifest.nempy_version == version("nempy")
+
+
+def test_generation_commit_resolves_root_from_nested_directory_with_spaces(tmp_path: Path):
+    repo = _generation_repo(tmp_path, "repo with spaces")
+
+    assert generation_code_commit(repo / "src" / "pec_lab") == _git(
+        repo, "rev-parse", "HEAD"
+    )
+
+
+def test_clean_generation_check_detects_dirty_input_from_nested_directory(tmp_path: Path):
+    repo = _generation_repo(tmp_path)
+    (repo / "src" / "pec_lab" / "pipeline.py").write_text(
+        "VERSION = 2\n", encoding="utf-8"
+    )
+
+    with pytest.raises(RuntimeError, match="dirty generation inputs"):
+        assert_clean_generation_inputs(repo / "src" / "pec_lab")
+
+
+def test_generation_commit_fails_closed_when_git_cannot_resolve_repository(tmp_path: Path):
+    with pytest.raises(RuntimeError, match="Git repository"):
+        generation_code_commit(tmp_path)
 
 
 def test_generation_commit_is_stable_across_report_only_commit(tmp_path: Path):

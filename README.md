@@ -8,6 +8,9 @@ See `SPEC.md`, `AGENTS.md`, and `docs/superpowers/plans/` before implementation 
 
 ## Milestone 1: prepare the 28 July 2024 event
 
+Run the command from the repository root so the default raw, cache, and
+scenario paths resolve to the project directories.
+
     python -m pec_lab.cli.prepare_event \
       --date 2024-07-28 \
       --event-id 2024-07-28-sa-scarcity \
