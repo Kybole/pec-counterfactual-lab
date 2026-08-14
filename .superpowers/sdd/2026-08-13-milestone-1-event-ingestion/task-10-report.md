@@ -3,10 +3,11 @@
 ## Status
 
 Implementation and acceptance are complete on
-`milestone-1-event-ingestion`; the required Task 10 review remains the next
-workflow gate. The real AEMO-backed workflow selected and froze one compact
-20:10 NEM-time fixture. No Milestone 2 dispatch reconstruction, historical
-validation grade, Nempy solve, PEC counterfactual, or UI work was performed.
+`milestone-1-event-ingestion`. The first required Task 10 review found two
+Important provenance defects; both were fixed and await re-review. The real
+AEMO-backed workflow selected and froze one compact 20:10 NEM-time fixture. No
+Milestone 2 dispatch reconstruction, historical validation grade, Nempy solve,
+PEC counterfactual, or UI work was performed.
 
 ## Defect, RED, and GREEN evidence
 
@@ -47,6 +48,22 @@ Focused diagnostics module:
 
 Result: `5 passed`.
 
+## Live MMSDM contract defect
+
+The real July MMSDM archives also showed that the synthetic parser assumptions
+did not match the live record contracts. The parser previously matched only a
+single table token; the live files distinguish record class and record type,
+including `DISPATCH/UNIT_SOLUTION`,
+`PARTICIPANT_REGISTRATION/DUDETAILSUMMARY`, and
+`MARKET_CONFIG/INTERCONNECTOR`. Live interconnector definitions also use
+`REGIONFROM` and `REGIONTO`.
+
+Commit `4969b5d` added explicit class/type contracts for all seven required
+MMSDM tables, normalized the interconnector region columns, updated the seven
+small MMS fixtures, and added parameterized acceptance and wrong-section
+regressions in `tests/unit/test_mms.py`. This adapter correction was required
+before the real event could be parsed; it did not alter source archives.
+
 ## Provenance reproducibility defect and fix
 
 Review found that the original manifest used invocation `HEAD` as
@@ -71,13 +88,33 @@ Regression coverage proves:
   commit;
 - staged, unstaged, and untracked generation inputs are rejected before
   preparation starts;
+- nested working directories, including repository paths containing spaces,
+  resolve to the repository root before top-anchored pathspecs are evaluated;
+- a present but unusable Git repository fails closed rather than silently
+  bypassing provenance;
 - unrelated untracked report evidence is ignored.
 
 Focused GREEN after restart:
 
     .\.venv\Scripts\python.exe -m pytest tests\unit\test_manifest.py tests\unit\test_prepare_event_cli.py -v
 
-Result: `10 passed` in 13.08 seconds.
+Result after the first provenance correction: `10 passed` in 13.08 seconds.
+
+The required Task 10 review then found that cwd-relative pathspecs could still
+bypass those checks below the repository root, and that the manifest omitted
+the Nempy version required by `SPEC.md` and `AGENTS.md`. TDD added four failing
+regressions for Nempy metadata, nested paths, spaces in repository paths, dirty
+nested inputs, and non-repository failure. All four failed for the expected
+missing behavior before commit `c33803c` resolved the Git top level, used
+top-anchored pathspecs, failed closed on Git errors, and recorded installed
+Nempy `3.0.3`.
+
+Focused GREEN:
+
+    .\.venv\Scripts\python.exe -m pytest tests\unit\test_manifest.py -v
+
+Result: `11 passed` in 10.87 seconds. The broader manifest, CLI, and scenario
+fixture group was `19 passed` in 17.80 seconds.
 
 ## Fixture safety and recovery comparison
 
@@ -123,9 +160,10 @@ historical validation result.
 ## Source provenance
 
 The manifest records parser version `0.1.0`, event ID
-`2024-07-28-sa-scarcity`, generation-code commit
-`df08b6a966b72fe2fd0337778e45b4698831e346`, source URLs, relative immutable
-raw paths, coverage, download timestamps, sizes, and these SHA-256 hashes:
+`2024-07-28-sa-scarcity`, Nempy version `3.0.3`, generation-code commit
+`c33803c6540339e848b5eeb58864e50b3dc443e5`, source URLs, relative
+immutable raw paths, coverage, download timestamps, sizes, and these SHA-256
+hashes:
 
 | Source artifact | Coverage | Bytes | SHA-256 |
 | --- | --- | ---: | --- |
@@ -142,11 +180,15 @@ The immutable source bytes remain under ignored `data/raw/`; extracted NEMDE
 files and temporary comparison outputs remain under ignored `data/cache/`.
 No raw archive or cache output is included in the Task 10 commit.
 
-The corrected pipeline was also regenerated against the immutable cache in an
-isolated scenarios root. Comparison found all 17 non-manifest fixture files
-byte-identical. Within `source_manifest.json`, all eight artifact records were
-identical; only `project_commit` required the approved one-time correction
-from `4969b5d` to `df08b6a`.
+After the review fixes were committed, the corrected pipeline was regenerated
+from the immutable cache under
+`data/cache/task-10-review-c33803c-scenarios/`. The audited comparison found
+the same 18-file set and all 17 non-manifest files byte-identical. Within
+`source_manifest.json`, all eight artifact records, event ID, and parser
+version were identical. The only approved changes were the truthful
+generation-code commit (`df08b6a` to `c33803c`) and required
+`nempy_version: 3.0.3`. The frozen manifest was then verified byte-for-byte
+against the isolated regeneration.
 
 ## Real preparation and mechanical acceptance
 
@@ -183,7 +225,7 @@ Acceptance confirmed:
 Result: exit 0, selected 20:10 with the identical score and reason. The frozen
 fixture writer's full-tree file-set and SHA-256 comparison accepted the
 existing fixture; any byte difference would have raised `FileExistsError`.
-This fresh post-fix run completed in 223.65 seconds and proves byte-equivalent
+The final post-review run completed in 235.83 seconds and proves byte-equivalent
 compact output from the immutable cache.
 
 ## Test results
@@ -192,13 +234,13 @@ Fresh offline suite after the provenance fix:
 
     .\.venv\Scripts\python.exe -m pytest -m "not real_aemo" -v
 
-Result: `47 passed, 1 deselected` in 11.64 seconds.
+Result after the review fixes: `51 passed, 1 deselected` in 14.98 seconds.
 
 Opt-in live AEMO smoke test:
 
     $env:PEC_LAB_RUN_REAL_AEMO='1'; .\.venv\Scripts\python.exe -m pytest tests/integration/test_real_aemo_catalog_smoke.py -v
 
-Result: `1 passed` in 13.93 seconds. The downloaded archive name and
+Result after the review fixes: `1 passed` in 14.40 seconds. The downloaded archive name and
 greater-than-100-MB size assertions passed.
 
 The unchanged mechanical acceptance assertions printed
@@ -217,11 +259,16 @@ Task 10 changes:
 - `README.md`
 - `src/pec_lab/cli/prepare_event.py`
 - `src/pec_lab/data/manifest.py`
+- `src/pec_lab/data/mms.py`
+- `src/pec_lab/domain/provenance.py`
 - `src/pec_lab/historical/diagnostics.py`
 - `tests/unit/test_diagnostics.py`
 - `tests/unit/test_manifest.py`
+- `tests/unit/test_mms.py`
 - `tests/unit/test_prepare_event_cli.py`
+- `tests/unit/test_scenario_builder.py`
 - `tests/integration/test_real_aemo_catalog_smoke.py`
+- seven compact live-contract fixtures under `tests/fixtures/mms/`
 - `.superpowers/sdd/2026-08-13-milestone-1-event-ingestion/task-10-report.md`
 - compact files under `scenarios/2024-07-28-sa-scarcity/2010/`
 
@@ -238,6 +285,9 @@ Plan compliance:
 - Normal and cached no-download workflows both completed.
 - Strict full-tree equality remains unchanged.
 - Dirty generation inputs are rejected at the real CLI freeze boundary.
+- Git paths are resolved from the repository top level and unexpected Git
+  failures are not treated as a clean checkout.
+- The source manifest records the Nempy runtime version used for NEMDE parsing.
 - README text matches the brief's usage and cache semantics.
 - No progress ledger, dependency, Python-version constraint, remote, or push
   was changed.

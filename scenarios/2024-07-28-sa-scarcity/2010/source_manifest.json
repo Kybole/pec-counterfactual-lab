@@ -90,6 +90,7 @@
     }
   ],
   "event_id": "2024-07-28-sa-scarcity",
+  "nempy_version": "3.0.3",
   "parser_version": "0.1.0",
-  "project_commit": "df08b6a966b72fe2fd0337778e45b4698831e346"
+  "project_commit": "c33803c6540339e848b5eeb58864e50b3dc443e5"
 }
