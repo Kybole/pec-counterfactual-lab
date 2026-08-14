@@ -4,10 +4,11 @@
 
 Implementation and acceptance are complete on
 `milestone-1-event-ingestion`. The first required Task 10 review found two
-Important provenance defects; both were fixed and await re-review. The real
-AEMO-backed workflow selected and froze one compact 20:10 NEM-time fixture. No
-Milestone 2 dispatch reconstruction, historical validation grade, Nempy solve,
-PEC counterfactual, or UI work was performed.
+Important provenance defects; re-review confirmed those fixes and found one
+remaining post-root Git failure path, which is now fixed and awaits final
+re-review. The real AEMO-backed workflow selected and froze one compact 20:10
+NEM-time fixture. No Milestone 2 dispatch reconstruction, historical
+validation grade, Nempy solve, PEC counterfactual, or UI work was performed.
 
 ## Defect, RED, and GREEN evidence
 
@@ -116,6 +117,14 @@ Focused GREEN:
 Result: `11 passed` in 10.87 seconds. The broader manifest, CLI, and scenario
 fixture group was `19 passed` in 17.80 seconds.
 
+Re-review found that Git becoming unavailable after a successful root probe
+could still yield nullable provenance or skip the dirty check. Two focused
+regressions first failed because neither path raised. Commit `3a17587` now
+treats only an initially missing Git executable as unavailable; other
+`OSError` failures and post-root unavailability fail closed. Focused GREEN was
+`13 passed` in 10.21 seconds, and the complete offline suite was
+`53 passed, 1 deselected` in 18.29 seconds.
+
 ## Fixture safety and recovery comparison
 
 The recovered `scenarios/2024-07-28-sa-scarcity/2010` fixture was preserved
@@ -161,7 +170,7 @@ historical validation result.
 
 The manifest records parser version `0.1.0`, event ID
 `2024-07-28-sa-scarcity`, Nempy version `3.0.3`, generation-code commit
-`c33803c6540339e848b5eeb58864e50b3dc443e5`, source URLs, relative
+`3a175873bdcbcd04ff3afd7be4013089d680413f`, source URLs, relative
 immutable raw paths, coverage, download timestamps, sizes, and these SHA-256
 hashes:
 
@@ -180,15 +189,16 @@ The immutable source bytes remain under ignored `data/raw/`; extracted NEMDE
 files and temporary comparison outputs remain under ignored `data/cache/`.
 No raw archive or cache output is included in the Task 10 commit.
 
-After the review fixes were committed, the corrected pipeline was regenerated
-from the immutable cache under
-`data/cache/task-10-review-c33803c-scenarios/`. The audited comparison found
-the same 18-file set and all 17 non-manifest files byte-identical. Within
-`source_manifest.json`, all eight artifact records, event ID, and parser
-version were identical. The only approved changes were the truthful
-generation-code commit (`df08b6a` to `c33803c`) and required
-`nempy_version: 3.0.3`. The frozen manifest was then verified byte-for-byte
-against the isolated regeneration.
+After each review fix was committed, the corrected pipeline was regenerated
+from the immutable cache under isolated `data/cache/` scenario roots. The
+audited comparisons found the same 18-file set and all 17 non-manifest files
+byte-identical. The first approved correction changed the generation-code
+commit (`df08b6a` to `c33803c`) and added required
+`nempy_version: 3.0.3`; all eight artifact records, event ID, and parser
+version were unchanged. The final regeneration under
+`data/cache/task-10-review-3a17587-scenarios/` differed only in
+`project_commit` (`c33803c` to `3a17587`). Each frozen manifest was verified
+byte-for-byte against its isolated regeneration.
 
 ## Real preparation and mechanical acceptance
 
@@ -225,7 +235,7 @@ Acceptance confirmed:
 Result: exit 0, selected 20:10 with the identical score and reason. The frozen
 fixture writer's full-tree file-set and SHA-256 comparison accepted the
 existing fixture; any byte difference would have raised `FileExistsError`.
-The final post-review run completed in 235.83 seconds and proves byte-equivalent
+The final post-review run completed in 240.05 seconds and proves byte-equivalent
 compact output from the immutable cache.
 
 ## Test results
@@ -234,7 +244,7 @@ Fresh offline suite after the provenance fix:
 
     .\.venv\Scripts\python.exe -m pytest -m "not real_aemo" -v
 
-Result after the review fixes: `51 passed, 1 deselected` in 14.98 seconds.
+Final result after re-review fixes: `53 passed, 1 deselected` in 18.29 seconds.
 
 Opt-in live AEMO smoke test:
 
