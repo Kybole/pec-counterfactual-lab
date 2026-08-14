@@ -11,11 +11,7 @@ See `SPEC.md`, `AGENTS.md`, and `docs/superpowers/plans/` before implementation 
 Run the command from the repository root so the default raw, cache, and
 scenario paths resolve to the project directories.
 
-    python -m pec_lab.cli.prepare_event \
-      --date 2024-07-28 \
-      --event-id 2024-07-28-sa-scarcity \
-      --start 17:00 \
-      --end 21:00
+    python -m pec_lab.cli.prepare_event --date 2024-07-28 --event-id 2024-07-28-sa-scarcity --start 17:00 --end 21:00
 
 The command downloads one AEMO NEMDE daily archive plus selected July MMSDM table archives, stores those bytes under `data/raw/`, extracts NEMDE interval files under `data/cache/`, calculates event-selection diagnostics for all 49 five-minute intervals, and writes one compact selected-interval fixture under `scenarios/`.
 

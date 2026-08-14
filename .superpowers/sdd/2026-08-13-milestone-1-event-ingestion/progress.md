@@ -7,10 +7,6 @@ Task 3: fix round 1/5 (2 addressed, 1 open - hard-link portability regression; c
 Task 3: fix round 2/5 (1 addressed, 2 open - fallback overwrite race and stale lock hang; commits a1d7555..a88a870)
 Task 3: fix round 3/5 (1 addressed, 2 open - POSIX replace-capable rename and stale-lock cleanup race; commits a88a870..65a51b5)
 Task 3: fix round 4/5 (2 addressed, 1 open - partial final artifact visible during fallback copy; commits 65a51b5..42b151e)
-Task 3: fix round 1/5 (2 addressed, 1 open - hard-link portability regression; commits c2e6a36..a1d7555)
-Task 3: fix round 2/5 (1 addressed, 2 open - fallback overwrite race and stale lock hang; commits a1d7555..a88a870)
-Task 3: fix round 3/5 (1 addressed, 2 open - POSIX replace-capable rename and stale-lock cleanup race; commits a88a870..65a51b5)
-Task 3: fix round 4/5 (2 addressed, 1 open - partial final artifact visible during fallback copy; commits 65a51b5..42b151e)
 Task 3: fix round 5/5 (partial-artifact issue addressed, 1 open - os.replace can overwrite a target created after existence check; commits 42b151e..688b9bd)
 Task 3: BLOCKED - load-bearing immutable raw-cache defect remains after breaker: fallback uses os.replace(publish, target), so a target created between existence check and replace can be overwritten. Later ingestion must not build on this downloader.
 Task 3: human ruling - approved amendment after breaker: immutable publication must use completed same-directory staged file plus os.link(staged, target) as the only atomic no-clobber publication operation; destination-exists requires checksum comparison; conflicting existing target raises explicit raw-cache conflict; unsupported hard-link publication fails closed with explicit publication error; no os.replace/rename/copy-to-target fallback or file-lock abstraction.

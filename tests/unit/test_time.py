@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 
 import pytest
 
@@ -25,5 +25,15 @@ def test_event_window_rejects_non_five_minute_boundaries():
         EventWindow(
             day=date(2024, 7, 28),
             start=parse_hhmm("17:02"),
+            end=parse_hhmm("21:00"),
+        )
+
+
+@pytest.mark.parametrize("boundary", [time(17, 0, 1), time(17, 0, 0, 1)])
+def test_event_window_rejects_sub_minute_boundaries(boundary):
+    with pytest.raises(ValueError, match="five-minute"):
+        EventWindow(
+            day=date(2024, 7, 28),
+            start=boundary,
             end=parse_hhmm("21:00"),
         )

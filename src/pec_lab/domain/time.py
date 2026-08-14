@@ -21,7 +21,12 @@ class EventWindow:
     end: time
 
     def __post_init__(self) -> None:
-        if self.start.minute % 5 != 0 or self.end.minute % 5 != 0:
+        if any(
+            boundary.minute % 5 != 0
+            or boundary.second != 0
+            or boundary.microsecond != 0
+            for boundary in (self.start, self.end)
+        ):
             raise ValueError("NEM event boundaries must fall on five-minute boundaries")
         if self.end < self.start:
             raise ValueError("EventWindow end must not precede start")
