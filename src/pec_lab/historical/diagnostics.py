@@ -35,8 +35,16 @@ def _energy_bid_rows(data: NemdeIntervalData) -> tuple[pd.DataFrame, pd.DataFram
     prices = data.price_bids.loc[
         data.price_bids["BIDTYPE"].eq("ENERGY") & _generator_direction_mask(data.price_bids)
     ].copy()
+    volume_direction = _generator_direction_mask(data.volume_bids)
+    if "DIRECTION" in data.volume_bids.columns:
+        volume_direction |= (
+            data.volume_bids["DIRECTION"].isna()
+            & data.volume_bids["DUID"].isin(prices["DUID"])
+        )
+    else:
+        volume_direction &= data.volume_bids["DUID"].isin(prices["DUID"])
     volumes = data.volume_bids.loc[
-        data.volume_bids["BIDTYPE"].eq("ENERGY") & _generator_direction_mask(data.volume_bids)
+        data.volume_bids["BIDTYPE"].eq("ENERGY") & volume_direction
     ].copy()
     return prices, volumes
 

@@ -1,0 +1,10 @@
+event_id: 2024-07-28-sa-scarcity
+window:
+  day: '2024-07-28'
+  start: '17:00'
+  end: '21:00'
+  timezone: NEM UTC+10
+selected_interval: '2024-07-28T20:10:00+10:00'
+selector_version: v1
+historical_solver_status: not_run
+pec_counterfactual_status: not_run

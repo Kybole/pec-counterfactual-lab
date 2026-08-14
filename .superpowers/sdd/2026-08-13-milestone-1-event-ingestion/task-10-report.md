@@ -2,91 +2,221 @@
 
 ## Status
 
-BLOCKED: live AEMO access failed before the first source archive could be downloaded. The failure was `urllib.error.URLError: <urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>` while opening the 28 July 2024 NEMDE archive.
+DONE. Task 10 is complete on `milestone-1-event-ingestion`. The real
+AEMO-backed workflow selected and froze one compact 20:10 NEM-time fixture.
+No Milestone 2 dispatch reconstruction, historical validation grade, Nempy
+solve, PEC counterfactual, or UI work was performed.
 
-Controller rerun command (with network escalation):
+## Defect, RED, and GREEN evidence
 
-    py -3.11 -m pec_lab.cli.prepare_event --date 2024-07-28 --event-id 2024-07-28-sa-scarcity --start 17:00 --end 21:00
+Real NEMDE interval data exposed a direction-contract mismatch:
+`get_unit_volume_bids()` supplied null `DIRECTION` for most rows while the
+corresponding price bids supplied `GENERATOR` or `LOAD`. The previous
+independent `.eq("GENERATOR")` volume filter therefore discarded conventional
+generator volume bids and reduced the documented SA high-price bid-exposure
+selector feature to zero.
+
+A single regression test was added for a generator price bid with a null
+volume direction alongside a load-only DUID with the same null volume-side
+direction. It requires the generator volume row to survive and the load-only
+row to remain excluded.
+
+RED:
+
+    .\.venv\Scripts\python.exe -m pytest tests/unit/test_diagnostics.py::test_energy_bid_rows_matches_null_direction_volume_to_generator_price_duid -v
+
+Result: `1 failed`. The expected assertion showed an empty selected volume
+DUID list instead of `["SAGEN1"]`.
+
+Minimum fix: retain explicit generator volume rows, and admit a null-direction
+volume row only when its DUID appears in the already filtered generator energy
+price rows. Missing volume-direction columns are likewise constrained by the
+generator price-side DUID contract. Null rows are not broadly reclassified as
+generators.
+
+GREEN:
+
+    .\.venv\Scripts\python.exe -m pytest tests/unit/test_diagnostics.py::test_energy_bid_rows_matches_null_direction_volume_to_generator_price_duid -v
+
+Result: `1 passed`.
+
+Focused diagnostics module:
+
+    .\.venv\Scripts\python.exe -m pytest tests/unit/test_diagnostics.py -v
+
+Result: `5 passed`.
+
+## Fixture safety and recovery comparison
+
+The recovered `scenarios/2024-07-28-sa-scarcity/2010` fixture was preserved
+while the corrected pipeline ran separately under
+`data/cache/task-10-temp-scenarios/`. The unchanged mechanical acceptance
+assertions passed against that temporary fixture before replacement.
+
+Comparison evidence:
+
+- both old and corrected fixtures selected 20:10;
+- both used the same eight source filenames, byte sizes, and SHA-256 hashes;
+- the recovered diagnostics reported zero
+  `sa_high_price_dispatch_mw` in all 49 intervals;
+- corrected diagnostics report positive exposure in 28 intervals;
+- corrected 20:10 exposure is `78.26569 MW`;
+- the changed compact files were `diagnostics.parquet`, `selection.json`, and
+  `source_manifest.json`; the manifest difference was fresh download
+  timestamps for identical immutable source bytes.
+
+This established that the recovered zero-exposure content was obsolete. Only
+that untracked recovered fixture was replaced. The final event directory
+contains exactly one selected interval folder: `2010`.
 
 ## Selected interval and reason
 
-Not available. The event preparation command did not download the first source artifact, so it could not calculate diagnostics or select an interval. No scenario folder was created.
+Selected interval: `2024-07-28T20:10:00+10:00`
 
-## Source artifacts used
+Selector: `v1`
 
-None. The pipeline was configured to retrieve these eight immutable source contracts: one `NemSpdOutputs_20240728_loaded.zip` NEMDE daily archive and July 2024 MMSDM archives for `DISPATCHPRICE`, `DISPATCHINTERCONNECTORRES`, `DISPATCHCONSTRAINT`, `DISPATCHLOAD`, `DISPATCHREGIONSUM`, `DUDETAILSUMMARY`, and `INTERCONNECTOR`.
+Score: `0.8306122448979592`
 
-## Acceptance script output
+Reason:
 
-Not run because no selected scenario fixture exists. Assertions were not edited or weakened.
+> 2024-07-28 20:10 selected by v1: SA RRP $12,500.44, NSW-SA spread
+> $12,200.45, network pressure headroom 0.0 MW, 11 binding constraints,
+> and 78.3 MW diagnostic high-price SA bid exposure.
 
-## No-download rerun result
+The high-price exposure is a deterministic ranking feature only. It does not
+identify the NEMDE marginal unit, reconstruct price formation, or constitute a
+historical validation result.
 
-Not run because the immutable raw cache does not contain the required live artifacts.
+## Source provenance
 
-## Tests
+The manifest records parser version `0.1.0`, event ID
+`2024-07-28-sa-scarcity`, preparation HEAD
+`4969b5dd18cf7a678469dfff9a37f58f3545077d`, source URLs, relative immutable
+raw paths, coverage, download timestamps, sizes, and these SHA-256 hashes:
 
-`py -3.11 -m pytest -m "not real_aemo" -v` passed: 30 passed, 1 deselected.
+| Source artifact | Coverage | Bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| `NemSpdOutputs_20240728_loaded.zip` | 2024-07-28 | 156110270 | `029a8435b8cfc0adb033364d88c0d5886ee1e6e2a94df63f698603c51840a6fb` |
+| `PUBLIC_DVD_DISPATCHCONSTRAINT_202407010000.zip` | 2024-07-01 to 2024-07-31 | 151041086 | `ea0f375de2e1510fe31e23ce7fbffd80e9035e2c3c57ea4ec9770cf06fc9be96` |
+| `PUBLIC_DVD_DISPATCHINTERCONNECTORRES_202407010000.zip` | 2024-07-01 to 2024-07-31 | 1562079 | `0c737ad3593cec5b699227de4a22f0382d901aad76530c0ca970543a98734216` |
+| `PUBLIC_DVD_DISPATCHLOAD_202407010000.zip` | 2024-07-01 to 2024-07-31 | 101237013 | `064bfe51909ab23e62f2d69227efff80f55787bf491b19fee5236b94573289b2` |
+| `PUBLIC_DVD_DISPATCHPRICE_202407010000.zip` | 2024-07-01 to 2024-07-31 | 1703588 | `cad08133808694dde84da237d250c7747d334cd6de1484e1cc225298bace7037` |
+| `PUBLIC_DVD_DISPATCHREGIONSUM_202407010000.zip` | 2024-07-01 to 2024-07-31 | 5322891 | `09a314d4f16e36763191e753f8ecff7d48be3dd7dbd7d0bc2f9817b829433087` |
+| `PUBLIC_DVD_DUDETAILSUMMARY_202407010000.zip` | 2024-07-01 to 2024-07-31 | 197525 | `9165c2a2ada2c2e3ae43e6101c8e7fafca8ab52573bfdd74e8cf300b793337ed` |
+| `PUBLIC_DVD_INTERCONNECTOR_202407010000.zip` | 2024-07-01 to 2024-07-31 | 610 | `bd70c7f696fda8d8d25794bb0e12712f747668183f66716008820f939e7ac306` |
 
-The opt-in smoke test was added exactly as specified at `tests/integration/test_real_aemo_catalog_smoke.py`, but its live run was not attempted after the event-preparation request demonstrated the environment's blocked AEMO connection.
+The immutable source bytes remain under ignored `data/raw/`; extracted NEMDE
+files and temporary comparison outputs remain under ignored `data/cache/`.
+No raw archive or cache output is included in the Task 10 commit.
 
-## Git status and raw/cache check
+## Real preparation and mechanical acceptance
 
-`git status --short` shows only `README.md` and `tests/integration/test_real_aemo_catalog_smoke.py`. No files under `data/raw/` or `data/cache/` are tracked; `git ls-files` lists only `data/raw/.gitkeep` and `data/cache/.gitkeep`. The failed download left only ignored empty directory structure under `data/raw/aemo/nemde/2024-07-28/`.
+Normal preparation:
 
-## Files changed
+    .\.venv\Scripts\python.exe -m pec_lab.cli.prepare_event --date 2024-07-28 --event-id 2024-07-28-sa-scarcity --start 17:00 --end 21:00
+
+Result: exit 0; created
+`scenarios/2024-07-28-sa-scarcity/2010`.
+
+The unchanged task-brief acceptance assertions then printed:
+
+    Milestone 1 acceptance PASS
+    Selected interval: 2024-07-28T20:10:00+10:00
+    Selection reason: 2024-07-28 20:10 selected by v1: SA RRP $12,500.44, NSW-SA spread $12,200.45, network pressure headroom 0.0 MW, 11 binding constraints, and 78.3 MW diagnostic high-price SA bid exposure.
+
+Acceptance confirmed:
+
+- exactly one selected interval directory;
+- exactly eight approved source artifacts with non-empty sizes and 64-character
+  SHA-256 hashes;
+- exactly 49 inclusive five-minute diagnostics from 17:00 through 21:00;
+- selector version `v1`;
+- SA maximum RRP above $5,000/MWh;
+- required NEMDE price-bid and constraint inputs;
+- required AEMO actual price, dispatch, interconnector, and constraint outputs;
+- `historical_solver_status: not_run`;
+- `pec_counterfactual_status: not_run`.
+
+## Cached reproducibility
+
+    .\.venv\Scripts\python.exe -m pec_lab.cli.prepare_event --date 2024-07-28 --event-id 2024-07-28-sa-scarcity --start 17:00 --end 21:00 --no-download
+
+Result: exit 0, selected 20:10 with the identical score and reason. The frozen
+fixture writer's full-tree file-set and SHA-256 comparison accepted the
+existing fixture; any byte difference would have raised `FileExistsError`.
+This proves byte-equivalent compact output from the immutable cache.
+
+## Test results
+
+Offline suite before the large real run:
+
+    .\.venv\Scripts\python.exe -m pytest -m "not real_aemo" -v
+
+Result: `40 passed, 1 deselected`.
+
+Opt-in live AEMO smoke test:
+
+    $env:PEC_LAB_RUN_REAL_AEMO='1'; .\.venv\Scripts\python.exe -m pytest tests/integration/test_real_aemo_catalog_smoke.py -v
+
+Result: `1 passed` in 14.30 seconds. The downloaded archive name and
+greater-than-100-MB size assertions passed.
+
+After self-review, the final repeated gates passed: the focused regression was
+`1 passed` in 1.76 seconds; the focused diagnostics module was `5 passed` in
+2.81 seconds; the offline suite was `40 passed, 1 deselected` in 4.90 seconds;
+the live smoke test was `1 passed` in 14.29 seconds; and the unchanged
+mechanical acceptance assertions printed `Milestone 1 acceptance PASS` for
+20:10. Fresh normal and `--no-download` preparation runs both exited 0 with the
+identical selected interval, score, reason, and accepted frozen-tree bytes.
+
+## README and files changed
+
+README now contains the exact Task 10 preparation command, explains the single
+NEMDE plus selected MMSDM downloads, 49-interval diagnostics, compact fixture,
+raw/cache Git exclusion, and `--no-download` behavior.
+
+Task 10 changes:
 
 - `README.md`
+- `src/pec_lab/historical/diagnostics.py`
+- `tests/unit/test_diagnostics.py`
 - `tests/integration/test_real_aemo_catalog_smoke.py`
 - `.superpowers/sdd/2026-08-13-milestone-1-event-ingestion/task-10-report.md`
+- compact files under `scenarios/2024-07-28-sa-scarcity/2010/`
 
 ## Self-review
 
-The new smoke test matches the task brief verbatim. The README usage and data-volume notes match the required command and cache policy. No raw AEMO bytes, cache files, solver code, validation grades, PEC behaviour, or downstream milestone behaviour were added.
+Plan compliance:
+
+- Task 10 only; Tasks 1-9 were not redone.
+- Python 3.11.9 was used from the existing `.venv`.
+- TDD RED preceded the production fix.
+- The live test matches the brief exactly and remains opt-in.
+- The unchanged mechanical acceptance assertions were not weakened.
+- The corrected fixture was validated separately before replacement.
+- Normal and cached no-download workflows both completed.
+- README text matches the brief's usage and cache semantics.
+- No progress ledger, dependency, Python-version constraint, remote, or push
+  was changed.
+
+Code and scientific review:
+
+- The fix is local to event diagnostics and uses price-side generator evidence
+  rather than treating all null volume directions as generators.
+- Explicit load price evidence does not admit a null volume row.
+- Source bytes were downloaded and read, never edited.
+- The selector remains deterministic and its bid-exposure metric remains
+  explicitly ranking-only.
+- No solver, counterfactual, pricing heuristic, calibration constant, or UI
+  behavior was introduced.
+- The fixture still records measured AEMO inputs/actuals only; reconstruction
+  and validation remain `not_run`.
 
 ## Concerns
 
-The real acceptance run, frozen scenario, live smoke test, cached reproducibility check, and required freeze commit cannot be completed until the controller reruns the command with network access. The source cache remains intentionally uncommitted.
-
-## Fix Addendum: MMSDM Live Source Contract
-
-### Status
-
-FIXED: `src/pec_lab/data/mms.py` now maps each approved Milestone 1 catalog key to AEMO's observed `(record class, record type)` pair and requires both fields when reading `I` and `D` records. `INTERCONNECTOR.REGIONFROM` and `INTERCONNECTOR.REGIONTO` are normalised to the existing canonical `fromregion` and `toregion` output columns.
-
-### Files changed
-
-- `src/pec_lab/data/mms.py`
-- `tests/unit/test_mms.py`
-- `tests/fixtures/mms/sample_dispatchprice.zip`
-- `tests/fixtures/mms/sample_dispatchinterconnectorres.zip`
-- `tests/fixtures/mms/sample_dispatchconstraint.zip`
-- `tests/fixtures/mms/sample_dispatchload.zip`
-- `tests/fixtures/mms/sample_dispatchregionsum.zip`
-- `tests/fixtures/mms/sample_dudetailsummary.zip`
-- `tests/fixtures/mms/sample_interconnector.zip`
-- `.superpowers/sdd/2026-08-13-milestone-1-event-ingestion/task-10-report.md`
-
-The compact test ZIPs were mechanically updated to mirror the observed live MMSDM section/table headers; no `data/raw` or `data/cache` source bytes were modified.
-
-### RED test command/output summary
-
-    py -3.11 -m pytest tests/unit/test_mms.py::test_parse_mms_zip_accepts_live_mmsdm_record_contracts -v
-
-Result: 5 failed and 2 passed. The five dispatch catalog keys failed with `ValueError: No I record found for <catalog key>`, reproducing the live `DISPATCHPRICE` mismatch. `DUDETAILSUMMARY` and `INTERCONNECTOR` initially passed because their record types match their catalog keys; a regression assertion was added to require their observed record classes too.
-
-### GREEN command/output summary
-
-    py -3.11 -m pytest tests/unit/test_mms.py tests/integration/test_prepare_event_pipeline.py -v
-
-Result: 12 passed. Coverage includes all seven observed MMSDM record contracts, metadata-section discrimination, `REGIONFROM`/`REGIONTO` canonicalisation, and the offline event-preparation pipeline.
-
-### Prepare-event result
-
-    py -3.11 -m pec_lab.cli.prepare_event --date 2024-07-28 --event-id 2024-07-28-sa-scarcity --start 17:00 --end 21:00 --no-download
-
-The cached live run produced no parser error or output but exceeded both a 120-second run and a subsequent 600-second run, each ending with command timeout. It therefore did not complete the acceptance fixture within the available execution bound.
-
-### Concerns
-
-The MMS parser/schema mismatch is covered and fixed. The full cached real acceptance still needs a controller run with a longer execution allowance (or profiling of NEMDE extraction) before scenario creation can be asserted. Raw archives and caches remain uncommitted.
+No Task 10 blocker remains. The frozen fixture is an ingestion and diagnostic
+selection input, not a validated historical reconstruction; Milestone 2 must
+perform the whole-NEM solve and validation before any PEC counterfactual claim.
+The manifest records the preparation HEAD, while this report and the task
+handoff record the containing Task 10 commit because a committed fixture cannot
+self-reference its own commit hash.

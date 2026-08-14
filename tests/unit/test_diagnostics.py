@@ -8,7 +8,11 @@ import pytest
 from pec_lab.data.mms import load_event_tables
 from pec_lab.data.nemde import NemdeIntervalData
 from pec_lab.domain.time import EventWindow, parse_hhmm
-from pec_lab.historical.diagnostics import build_event_diagnostics, directional_headroom_mw
+from pec_lab.historical.diagnostics import (
+    _energy_bid_rows,
+    build_event_diagnostics,
+    directional_headroom_mw,
+)
 
 FIXTURES = Path("tests/fixtures/mms")
 
@@ -80,6 +84,36 @@ def test_event_diagnostics_combines_price_network_constraints_and_bid_exposure()
     assert second["vni_flow_mw"] == -90.0
     assert second["sa_high_price_dispatch_mw"] == 50.0
     assert second["sa_max_dispatched_offer_price"] == 6000.0
+
+
+def test_energy_bid_rows_matches_null_direction_volume_to_generator_price_duid():
+    data = NemdeIntervalData(
+        interval=pd.Timestamp("2024-07-28 20:10:00"),
+        price_bids=pd.DataFrame({
+            "DUID": ["SAGEN1", "SALOAD1"],
+            "DIRECTION": ["GENERATOR", "LOAD"],
+            "BIDTYPE": ["ENERGY", "ENERGY"],
+            "PRICEBAND1": [100.0, 50.0],
+        }),
+        volume_bids=pd.DataFrame({
+            "DUID": ["SAGEN1", "SALOAD1"],
+            "DIRECTION": [None, None],
+            "BIDTYPE": ["ENERGY", "ENERGY"],
+            "BANDAVAIL1": [25.0, 10.0],
+        }),
+        initial_conditions=pd.DataFrame(),
+        uigf=pd.DataFrame(),
+        constraint_rhs=pd.DataFrame(),
+        constraint_type=pd.DataFrame(),
+        constraint_unit_lhs=pd.DataFrame(),
+        constraint_interconnector_lhs=pd.DataFrame(),
+        constraint_region_lhs=pd.DataFrame(),
+    )
+
+    prices, volumes = _energy_bid_rows(data)
+
+    assert prices["DUID"].tolist() == ["SAGEN1"]
+    assert volumes["DUID"].tolist() == ["SAGEN1"]
 
 
 def test_event_diagnostics_rejects_missing_required_price():
