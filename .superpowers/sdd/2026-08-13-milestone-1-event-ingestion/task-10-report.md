@@ -2,10 +2,11 @@
 
 ## Status
 
-DONE. Task 10 is complete on `milestone-1-event-ingestion`. The real
-AEMO-backed workflow selected and froze one compact 20:10 NEM-time fixture.
-No Milestone 2 dispatch reconstruction, historical validation grade, Nempy
-solve, PEC counterfactual, or UI work was performed.
+Implementation and acceptance are complete on
+`milestone-1-event-ingestion`; the required Task 10 review remains the next
+workflow gate. The real AEMO-backed workflow selected and froze one compact
+20:10 NEM-time fixture. No Milestone 2 dispatch reconstruction, historical
+validation grade, Nempy solve, PEC counterfactual, or UI work was performed.
 
 ## Defect, RED, and GREEN evidence
 
@@ -45,6 +46,38 @@ Focused diagnostics module:
     .\.venv\Scripts\python.exe -m pytest tests/unit/test_diagnostics.py -v
 
 Result: `5 passed`.
+
+## Provenance reproducibility defect and fix
+
+Review found that the original manifest used invocation `HEAD` as
+`project_commit`. After committing the fixture, an otherwise identical cached
+rerun therefore generated a different manifest and failed the strict frozen
+tree comparison. The original fixture also named parent commit `4969b5d`,
+although commit `dcea0e1` contained the diagnostics fix used to generate it.
+
+The approved contract now defines `project_commit` as the latest commit that
+changed the declared generation inputs: `pyproject.toml` or `src/pec_lab`.
+Report/data-only commits no longer perturb frozen bytes, while a change to
+generation code advances the recorded commit. The real CLI also rejects
+staged, unstaged, or non-ignored untracked changes under those generation
+inputs before preparation begins. Git-unavailable environments retain the
+existing nullable `project_commit` behavior.
+
+Regression coverage proves:
+
+- a report-only commit leaves the generation commit stable;
+- a generation-code commit changes it;
+- strict existing-tree comparison remains byte-identical after a report-only
+  commit;
+- staged, unstaged, and untracked generation inputs are rejected before
+  preparation starts;
+- unrelated untracked report evidence is ignored.
+
+Focused GREEN after restart:
+
+    .\.venv\Scripts\python.exe -m pytest tests\unit\test_manifest.py tests\unit\test_prepare_event_cli.py -v
+
+Result: `10 passed` in 13.08 seconds.
 
 ## Fixture safety and recovery comparison
 
@@ -90,8 +123,8 @@ historical validation result.
 ## Source provenance
 
 The manifest records parser version `0.1.0`, event ID
-`2024-07-28-sa-scarcity`, preparation HEAD
-`4969b5dd18cf7a678469dfff9a37f58f3545077d`, source URLs, relative immutable
+`2024-07-28-sa-scarcity`, generation-code commit
+`df08b6a966b72fe2fd0337778e45b4698831e346`, source URLs, relative immutable
 raw paths, coverage, download timestamps, sizes, and these SHA-256 hashes:
 
 | Source artifact | Coverage | Bytes | SHA-256 |
@@ -108,6 +141,12 @@ raw paths, coverage, download timestamps, sizes, and these SHA-256 hashes:
 The immutable source bytes remain under ignored `data/raw/`; extracted NEMDE
 files and temporary comparison outputs remain under ignored `data/cache/`.
 No raw archive or cache output is included in the Task 10 commit.
+
+The corrected pipeline was also regenerated against the immutable cache in an
+isolated scenarios root. Comparison found all 17 non-manifest fixture files
+byte-identical. Within `source_manifest.json`, all eight artifact records were
+identical; only `project_commit` required the approved one-time correction
+from `4969b5d` to `df08b6a`.
 
 ## Real preparation and mechanical acceptance
 
@@ -144,30 +183,28 @@ Acceptance confirmed:
 Result: exit 0, selected 20:10 with the identical score and reason. The frozen
 fixture writer's full-tree file-set and SHA-256 comparison accepted the
 existing fixture; any byte difference would have raised `FileExistsError`.
-This proves byte-equivalent compact output from the immutable cache.
+This fresh post-fix run completed in 223.65 seconds and proves byte-equivalent
+compact output from the immutable cache.
 
 ## Test results
 
-Offline suite before the large real run:
+Fresh offline suite after the provenance fix:
 
     .\.venv\Scripts\python.exe -m pytest -m "not real_aemo" -v
 
-Result: `40 passed, 1 deselected`.
+Result: `47 passed, 1 deselected` in 11.64 seconds.
 
 Opt-in live AEMO smoke test:
 
     $env:PEC_LAB_RUN_REAL_AEMO='1'; .\.venv\Scripts\python.exe -m pytest tests/integration/test_real_aemo_catalog_smoke.py -v
 
-Result: `1 passed` in 14.30 seconds. The downloaded archive name and
+Result: `1 passed` in 13.93 seconds. The downloaded archive name and
 greater-than-100-MB size assertions passed.
 
-After self-review, the final repeated gates passed: the focused regression was
-`1 passed` in 1.76 seconds; the focused diagnostics module was `5 passed` in
-2.81 seconds; the offline suite was `40 passed, 1 deselected` in 4.90 seconds;
-the live smoke test was `1 passed` in 14.29 seconds; and the unchanged
-mechanical acceptance assertions printed `Milestone 1 acceptance PASS` for
-20:10. Fresh normal and `--no-download` preparation runs both exited 0 with the
-identical selected interval, score, reason, and accepted frozen-tree bytes.
+The unchanged mechanical acceptance assertions printed
+`Milestone 1 acceptance PASS` for 20:10. Together with the successful strict
+`--no-download` rerun, focused provenance tests, complete offline suite, and
+live smoke test, these are the fresh post-restart verification gates.
 
 ## README and files changed
 
@@ -178,8 +215,12 @@ raw/cache Git exclusion, and `--no-download` behavior.
 Task 10 changes:
 
 - `README.md`
+- `src/pec_lab/cli/prepare_event.py`
+- `src/pec_lab/data/manifest.py`
 - `src/pec_lab/historical/diagnostics.py`
 - `tests/unit/test_diagnostics.py`
+- `tests/unit/test_manifest.py`
+- `tests/unit/test_prepare_event_cli.py`
 - `tests/integration/test_real_aemo_catalog_smoke.py`
 - `.superpowers/sdd/2026-08-13-milestone-1-event-ingestion/task-10-report.md`
 - compact files under `scenarios/2024-07-28-sa-scarcity/2010/`
@@ -195,6 +236,8 @@ Plan compliance:
 - The unchanged mechanical acceptance assertions were not weakened.
 - The corrected fixture was validated separately before replacement.
 - Normal and cached no-download workflows both completed.
+- Strict full-tree equality remains unchanged.
+- Dirty generation inputs are rejected at the real CLI freeze boundary.
 - README text matches the brief's usage and cache semantics.
 - No progress ledger, dependency, Python-version constraint, remote, or push
   was changed.
@@ -217,6 +260,6 @@ Code and scientific review:
 No Task 10 blocker remains. The frozen fixture is an ingestion and diagnostic
 selection input, not a validated historical reconstruction; Milestone 2 must
 perform the whole-NEM solve and validation before any PEC counterfactual claim.
-The manifest records the preparation HEAD, while this report and the task
-handoff record the containing Task 10 commit because a committed fixture cannot
-self-reference its own commit hash.
+The manifest deliberately records the latest committed generation-code state,
+not invocation `HEAD`; later report or ledger commits therefore do not change
+the frozen fixture's provenance bytes.
