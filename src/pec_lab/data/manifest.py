@@ -37,8 +37,10 @@ def _run_git(repo_root: Path, *args: str) -> CompletedProcess[str] | None:
             capture_output=True,
             text=True,
         )
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError as exc:
+        raise RuntimeError(f"Cannot execute Git: {exc}") from exc
 
 
 def _git_repository_root(start: Path) -> Path | None:
@@ -57,9 +59,9 @@ def _git_repository_root(start: Path) -> Path | None:
 def _require_git_result(
     result: CompletedProcess[str] | None,
     operation: str,
-) -> CompletedProcess[str] | None:
+) -> CompletedProcess[str]:
     if result is None:
-        return None
+        raise RuntimeError(f"Cannot {operation}: Git became unavailable")
     if result.returncode != 0:
         detail = result.stderr.strip() or "unknown Git error"
         raise RuntimeError(f"Cannot {operation}: {detail}")
@@ -83,8 +85,6 @@ def generation_code_commit(repo_root: Path | None = None) -> str | None:
         ),
         "identify the generation-code commit",
     )
-    if result is None:
-        return None
     commit = result.stdout.strip()
     if not commit:
         raise RuntimeError("Cannot identify the generation-code commit: no matching commit")
@@ -112,8 +112,6 @@ def assert_clean_generation_inputs(repo_root: Path | None = None) -> None:
         ),
         "verify clean generation inputs",
     )
-    if result is None:
-        return
     dirty = result.stdout.strip()
     if dirty:
         raise RuntimeError(f"Cannot freeze with dirty generation inputs:\n{dirty}")

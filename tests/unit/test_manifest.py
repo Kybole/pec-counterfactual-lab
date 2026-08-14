@@ -131,6 +131,38 @@ def test_generation_commit_fails_closed_when_git_cannot_resolve_repository(tmp_p
         generation_code_commit(tmp_path)
 
 
+def test_generation_commit_fails_closed_when_git_disappears_after_root_probe(
+    tmp_path: Path, monkeypatch
+):
+    repo = _generation_repo(tmp_path)
+
+    def root_then_unavailable(start: Path, *args: str):
+        if args == ("rev-parse", "--show-toplevel"):
+            return subprocess.CompletedProcess(args, 0, stdout=str(repo), stderr="")
+        return None
+
+    monkeypatch.setattr("pec_lab.data.manifest._run_git", root_then_unavailable)
+
+    with pytest.raises(RuntimeError, match="identify the generation-code commit"):
+        generation_code_commit(repo)
+
+
+def test_clean_generation_check_fails_closed_when_git_disappears_after_root_probe(
+    tmp_path: Path, monkeypatch
+):
+    repo = _generation_repo(tmp_path)
+
+    def root_then_unavailable(start: Path, *args: str):
+        if args == ("rev-parse", "--show-toplevel"):
+            return subprocess.CompletedProcess(args, 0, stdout=str(repo), stderr="")
+        return None
+
+    monkeypatch.setattr("pec_lab.data.manifest._run_git", root_then_unavailable)
+
+    with pytest.raises(RuntimeError, match="verify clean generation inputs"):
+        assert_clean_generation_inputs(repo)
+
+
 def test_generation_commit_is_stable_across_report_only_commit(tmp_path: Path):
     repo = _generation_repo(tmp_path)
     generation_commit = generation_code_commit(repo)
