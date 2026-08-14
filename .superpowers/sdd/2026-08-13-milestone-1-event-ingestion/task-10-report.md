@@ -2,13 +2,14 @@
 
 ## Status
 
-Implementation and acceptance are complete on
-`milestone-1-event-ingestion`. The first required Task 10 review found two
-Important provenance defects; re-review confirmed those fixes and found one
-remaining post-root Git failure path, which is now fixed and awaits final
-re-review. The real AEMO-backed workflow selected and froze one compact 20:10
-NEM-time fixture. No Milestone 2 dispatch reconstruction, historical
-validation grade, Nempy solve, PEC counterfactual, or UI work was performed.
+DONE. Implementation, acceptance, and required review are complete on
+`milestone-1-event-ingestion`. The first Task 10 review found two Important
+provenance defects; re-review confirmed those fixes and found one remaining
+post-root Git failure path. After that fix, final re-review reported no
+Critical, Important, or Minor issues and assessed Task 10 ready to merge. The
+real AEMO-backed workflow selected and froze one compact 20:10 NEM-time
+fixture. No Milestone 2 dispatch reconstruction, historical validation grade,
+Nempy solve, PEC counterfactual, or UI work was performed.
 
 ## Defect, RED, and GREEN evidence
 
@@ -258,6 +259,21 @@ The unchanged mechanical acceptance assertions printed
 `--no-download` rerun, focused provenance tests, complete offline suite, and
 live smoke test, these are the fresh post-restart verification gates.
 
+## Required task review
+
+The final independent review at `b92fa4d` confirmed:
+
+- no Critical, Important, or Minor issues remain;
+- initial Git absence remains compatible with nullable provenance, while other
+  and post-root Git failures fail closed;
+- the frozen manifest truthfully records generation commit `3a17587`, Nempy
+  `3.0.3`, and eight unchanged immutable artifacts;
+- the audited fixture correction changed only manifest provenance;
+- raw/cache tracking, scientific language, and the Milestone 1 boundary remain
+  compliant.
+
+Assessment: `Ready to merge: Yes`.
+
 ## README and files changed
 
 README now contains the exact Task 10 preparation command, explains the single
@@ -299,8 +315,8 @@ Plan compliance:
   failures are not treated as a clean checkout.
 - The source manifest records the Nempy runtime version used for NEMDE parsing.
 - README text matches the brief's usage and cache semantics.
-- No progress ledger, dependency, Python-version constraint, remote, or push
-  was changed.
+- The progress ledger records Task 10 completion; no dependency,
+  Python-version constraint, remote, or push was changed.
 
 Code and scientific review:
 
