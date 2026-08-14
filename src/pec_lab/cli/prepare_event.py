@@ -4,6 +4,7 @@ import argparse
 from datetime import date
 from pathlib import Path
 
+from pec_lab.data.manifest import assert_clean_generation_inputs
 from pec_lab.domain.time import EventWindow, parse_hhmm
 from pec_lab.historical.event_loader import PrepareEventConfig, prepare_event
 
@@ -23,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
+    assert_clean_generation_inputs()
     window = EventWindow(date.fromisoformat(args.date), parse_hhmm(args.start), parse_hhmm(args.end))
     folder = prepare_event(PrepareEventConfig(
         event_id=args.event_id,

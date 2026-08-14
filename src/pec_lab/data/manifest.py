@@ -10,6 +10,12 @@ from typing import Sequence
 from pec_lab import __version__
 from pec_lab.domain.provenance import SourceArtifact, SourceManifest
 
+# `project_commit` identifies the latest committed generation-code state, not
+# the invocation HEAD. The complete Milestone 1 package tree is intentionally
+# broader than a hand-maintained import graph, and pyproject records runtime
+# dependency constraints that can affect generated Parquet bytes.
+GENERATION_INPUT_PATHS = ("pyproject.toml", "src/pec_lab")
+
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -19,17 +25,56 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _git_commit() -> str | None:
+def _run_git(repo_root: Path, *args: str):
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
+        return subprocess.run(
+            ["git", *args],
+            cwd=repo_root,
             check=False,
             capture_output=True,
             text=True,
         )
     except OSError:
         return None
-    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def generation_code_commit(repo_root: Path | None = None) -> str | None:
+    """Return the latest commit touching the declared generation inputs."""
+    root = Path.cwd() if repo_root is None else repo_root
+    result = _run_git(
+        root,
+        "log",
+        "-1",
+        "--format=%H",
+        "--",
+        *GENERATION_INPUT_PATHS,
+    )
+    if result is None or result.returncode != 0:
+        return None
+    commit = result.stdout.strip()
+    return commit or None
+
+
+def assert_clean_generation_inputs(repo_root: Path | None = None) -> None:
+    """Reject a real freeze when declared generation inputs have dirty bytes.
+
+    Git-unavailable environments retain the established nullable provenance
+    behavior because neither a commit nor reliable dirty-state evidence exists.
+    """
+    root = Path.cwd() if repo_root is None else repo_root
+    result = _run_git(
+        root,
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--",
+        *GENERATION_INPUT_PATHS,
+    )
+    if result is None or result.returncode != 0:
+        return
+    dirty = result.stdout.strip()
+    if dirty:
+        raise RuntimeError(f"Cannot freeze with dirty generation inputs:\n{dirty}")
 
 
 def build_source_artifact(spec, path: Path, raw_root: Path) -> SourceArtifact:
@@ -47,11 +92,16 @@ def build_source_artifact(spec, path: Path, raw_root: Path) -> SourceArtifact:
     )
 
 
-def build_source_manifest(event_id: str, artifacts: Sequence[SourceArtifact]) -> SourceManifest:
+def build_source_manifest(
+    event_id: str,
+    artifacts: Sequence[SourceArtifact],
+    *,
+    repo_root: Path | None = None,
+) -> SourceManifest:
     return SourceManifest(
         event_id=event_id,
         parser_version=__version__,
-        project_commit=_git_commit(),
+        project_commit=generation_code_commit(repo_root),
         artifacts=tuple(sorted(artifacts, key=lambda item: item.filename)),
     )
 
