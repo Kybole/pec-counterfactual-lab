@@ -27,4 +27,5 @@ Task 10: fix round 2/5 (1 addressed - post-root Git failures now fail closed; co
 Task 10: complete (commits 889d98a..b92fa4d, review clean)
 Milestone 1 final review round 1: 4 gaps addressed in 54ff657 (sub-minute event boundaries, intervention regression, Windows README command, duplicate ledger entry); generated provenance updated in e749ae2.
 Milestone 1 final review round 2: 1 Important and 1 Minor open at e749ae2 (direct prepare_event API bypassed dirty-generation guard; report/ledger evidence stale).
-Milestone 1 final review round 2 fixes: direct preparation boundary now fails closed and has RED/GREEN regression coverage (5620c82); compact manifest mechanically updated after isolated byte comparison; audit evidence refreshed; re-review pending.
+Milestone 1 final review round 2 fixes: direct preparation boundary now fails closed and has RED/GREEN regression coverage (5620c82); compact manifest mechanically updated after isolated byte comparison; audit evidence refreshed (390a356).
+Milestone 1 final review round 3: no Critical or Important issues; final Minor live-smoke chronology resolved by a fresh post-code smoke pass; Milestone 1 review clean and ready to merge.

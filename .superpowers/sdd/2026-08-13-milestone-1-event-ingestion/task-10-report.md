@@ -262,8 +262,8 @@ Opt-in live AEMO smoke test:
 
     $env:PEC_LAB_RUN_REAL_AEMO='1'; .\.venv\Scripts\python.exe -m pytest tests/integration/test_real_aemo_catalog_smoke.py -v
 
-Fresh final result: `1 passed` in 25.04 seconds. The downloaded archive name
-and greater-than-100-MB size assertions passed.
+Fresh result after the final code commit: `1 passed` in 11.94 seconds. The
+downloaded archive name and greater-than-100-MB size assertions passed.
 
 The unchanged mechanical acceptance assertions printed
 `Milestone 1 acceptance PASS` for 20:10. Together with the successful strict
@@ -308,8 +308,12 @@ Result: `2 passed` in 5.74 seconds. Both CLI and direct preparation paths now
 enforce the ruling, while the injected offline pipeline fixture explicitly
 isolates itself from repository state.
 
-Final re-review is pending for the `5620c82` boundary fix and this refreshed
-audit evidence.
+Final re-review confirmed the Important direct-API provenance gap was resolved,
+the compact manifest truthfully records generation commit `5620c82`, and no
+Critical or Important issues remained. Its only Minor finding was that the
+documented live smoke predated the final code commit; the opt-in smoke was
+rerun after `5620c82` and passed in 11.94 seconds. Assessment: `Ready to merge:
+Yes`.
 
 ## README and files changed
 
