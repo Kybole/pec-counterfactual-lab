@@ -171,7 +171,7 @@ historical validation result.
 
 The manifest records parser version `0.1.0`, event ID
 `2024-07-28-sa-scarcity`, Nempy version `3.0.3`, generation-code commit
-`3a175873bdcbcd04ff3afd7be4013089d680413f`, source URLs, relative
+`5620c82490e71e9200b3fab02ccb400d5ef99687`, source URLs, relative
 immutable raw paths, coverage, download timestamps, sizes, and these SHA-256
 hashes:
 
@@ -200,6 +200,16 @@ version were unchanged. The final regeneration under
 `data/cache/task-10-review-3a17587-scenarios/` differed only in
 `project_commit` (`c33803c` to `3a17587`). Each frozen manifest was verified
 byte-for-byte against its isolated regeneration.
+
+The final Milestone 1 whole-branch review first advanced generation provenance
+to `54ff657` after correcting event-window validation and completing the
+deferred intervention regression. It then identified that the CLI enforced the
+dirty-input guard but the public `prepare_event()` entry point did not. Commit
+`5620c82` moved the same fail-closed guard to the preparation boundary and
+added a direct-API regression proving source processing cannot begin when
+generation inputs are dirty. An isolated regeneration after that commit had
+the same 18-file set and all 17 non-manifest files byte-identical; the only
+manifest change was `project_commit` (`54ff657` to `5620c82`).
 
 ## Real preparation and mechanical acceptance
 
@@ -236,23 +246,24 @@ Acceptance confirmed:
 Result: exit 0, selected 20:10 with the identical score and reason. The frozen
 fixture writer's full-tree file-set and SHA-256 comparison accepted the
 existing fixture; any byte difference would have raised `FileExistsError`.
-The final post-review run completed in 240.05 seconds and proves byte-equivalent
+The final post-review run completed in 258.97 seconds and proves byte-equivalent
 compact output from the immutable cache.
 
 ## Test results
 
-Fresh offline suite after the provenance fix:
+Final whole-branch offline suite:
 
     .\.venv\Scripts\python.exe -m pytest -m "not real_aemo" -v
 
-Final result after re-review fixes: `53 passed, 1 deselected` in 18.29 seconds.
+Final result after the whole-branch review fix: `56 passed, 1 deselected` in
+37.49 seconds.
 
 Opt-in live AEMO smoke test:
 
     $env:PEC_LAB_RUN_REAL_AEMO='1'; .\.venv\Scripts\python.exe -m pytest tests/integration/test_real_aemo_catalog_smoke.py -v
 
-Result after the review fixes: `1 passed` in 14.40 seconds. The downloaded archive name and
-greater-than-100-MB size assertions passed.
+Fresh final result: `1 passed` in 25.04 seconds. The downloaded archive name
+and greater-than-100-MB size assertions passed.
 
 The unchanged mechanical acceptance assertions printed
 `Milestone 1 acceptance PASS` for 20:10. Together with the successful strict
@@ -273,6 +284,32 @@ The final independent review at `b92fa4d` confirmed:
   compliant.
 
 Assessment: `Ready to merge: Yes`.
+
+## Final whole-branch review
+
+The first final Milestone 1 review at `e749ae2` found no Critical issues. It
+confirmed the frozen fixture and the preceding review corrections were sound,
+then identified one Important boundary gap: a direct call to public
+`prepare_event()` could bypass the CLI-only dirty-generation check. It also
+identified stale final evidence in this report and the progress ledger.
+
+TDD evidence for the boundary correction:
+
+    .\.venv\Scripts\python.exe -m pytest tests\integration\test_prepare_event_pipeline.py::test_prepare_event_rejects_dirty_generation_inputs_before_processing -v
+
+RED: `1 failed`; source processing reached `archive_path()` instead of raising
+the dirty-generation error.
+
+GREEN after `5620c82`:
+
+    .\.venv\Scripts\python.exe -m pytest tests\integration\test_prepare_event_pipeline.py -v
+
+Result: `2 passed` in 5.74 seconds. Both CLI and direct preparation paths now
+enforce the ruling, while the injected offline pipeline fixture explicitly
+isolates itself from repository state.
+
+Final re-review is pending for the `5620c82` boundary fix and this refreshed
+audit evidence.
 
 ## README and files changed
 

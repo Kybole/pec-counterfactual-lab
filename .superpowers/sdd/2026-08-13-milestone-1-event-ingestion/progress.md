@@ -13,6 +13,7 @@ Task 3: human ruling - approved amendment after breaker: immutable publication m
 Task 3: approved amendment implemented (commit c3dbdcd, review clean - immutable os.link no-clobber publication contract)
 Task 3: complete (commits fd33a28..c3dbdcd, review clean after approved amendment)
 Task 4: minor (deferred): add in-window INTERVENTION == 1 fixture row/assertion so intervention exclusion test fails if filter is removed.
+Task 4: deferred minor resolved during final whole-branch review (commit 54ff657 - in-window intervention regression added)
 Task 4: complete (commits c3dbdcd..e6fc8e1, review clean with 1 deferred minor)
 Task 5: complete (commits e6fc8e1..4115b72, review clean)
 Task 6: fix round 1/5 (2 addressed, 0 open - required interconnector/value errors and second-interval coverage; commits 853d95f..e7d1806)
@@ -24,3 +25,6 @@ Task 9: complete (commits b4b0344..889d98a, review clean)
 Task 10: fix round 1/5 (2 addressed - cwd-safe generation provenance and required Nempy version; commits bb7b1b6..83dfe90)
 Task 10: fix round 2/5 (1 addressed - post-root Git failures now fail closed; commits 83dfe90..b92fa4d)
 Task 10: complete (commits 889d98a..b92fa4d, review clean)
+Milestone 1 final review round 1: 4 gaps addressed in 54ff657 (sub-minute event boundaries, intervention regression, Windows README command, duplicate ledger entry); generated provenance updated in e749ae2.
+Milestone 1 final review round 2: 1 Important and 1 Minor open at e749ae2 (direct prepare_event API bypassed dirty-generation guard; report/ledger evidence stale).
+Milestone 1 final review round 2 fixes: direct preparation boundary now fails closed and has RED/GREEN regression coverage (5620c82); compact manifest mechanically updated after isolated byte comparison; audit evidence refreshed; re-review pending.
