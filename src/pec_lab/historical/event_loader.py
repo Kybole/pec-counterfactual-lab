@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from pec_lab.data import manifest as manifest_provenance
 from pec_lab.data.catalog import MILESTONE1_MMS_TABLES, milestone1_archive_specs, mms_monthly_archive
 from pec_lab.data.download import archive_path, download_immutable
 from pec_lab.data.manifest import build_source_artifact, build_source_manifest
@@ -31,6 +32,7 @@ def prepare_event(
     downloader=download_immutable,
     nemde_reader_factory=NemdeIntervalReader,
 ) -> Path:
+    manifest_provenance.assert_clean_generation_inputs()
     specs = tuple(archive_specs or milestone1_archive_specs(config.window.day))
     paths_by_filename: dict[str, Path] = {}
     artifacts = []

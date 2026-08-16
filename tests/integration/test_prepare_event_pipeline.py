@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 
 import pandas as pd
+import pytest
 import yaml
 
 from pec_lab.data.catalog import ArchiveSpec
@@ -42,7 +43,43 @@ class FakeNemdeReader:
         )
 
 
-def test_prepare_event_writes_selected_interval_fixture_without_network(tmp_path: Path):
+def test_prepare_event_rejects_dirty_generation_inputs_before_processing(
+    tmp_path: Path, monkeypatch
+):
+    config = PrepareEventConfig(
+        event_id="2024-07-28-sa-scarcity",
+        window=EventWindow(date(2024, 7, 28), parse_hhmm("17:00"), parse_hhmm("17:05")),
+        raw_root=tmp_path / "data" / "raw",
+        cache_root=tmp_path / "data" / "cache",
+        scenarios_root=tmp_path / "scenarios",
+    )
+
+    def reject_dirty_inputs():
+        raise RuntimeError("Cannot freeze with dirty generation inputs")
+
+    def processing_must_not_start(*args, **kwargs):
+        raise AssertionError("dirty generation inputs must fail before source processing")
+
+    monkeypatch.setattr(
+        "pec_lab.data.manifest.assert_clean_generation_inputs",
+        reject_dirty_inputs,
+    )
+
+    with pytest.raises(RuntimeError, match="dirty generation inputs"):
+        prepare_event(
+            config,
+            archive_specs=(object(),),
+            downloader=processing_must_not_start,
+        )
+
+
+def test_prepare_event_writes_selected_interval_fixture_without_network(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(
+        "pec_lab.data.manifest.assert_clean_generation_inputs",
+        lambda: None,
+    )
     table_to_fixture = {
         "DISPATCHPRICE": MMS_FIXTURES / "sample_dispatchprice.zip",
         "DISPATCHINTERCONNECTORRES": MMS_FIXTURES / "sample_dispatchinterconnectorres.zip",
