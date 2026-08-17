@@ -4,7 +4,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
-from pec_lab.data.mms import load_event_tables, parse_mms_zip
+from pec_lab.data.mms import MMS_RECORD_CONTRACTS, load_event_tables, parse_mms_zip
 from pec_lab.domain.time import EventWindow, parse_hhmm
 
 FIXTURES = Path("tests/fixtures/mms")
@@ -18,6 +18,10 @@ LIVE_MMSDM_CONTRACTS = {
     "DISPATCHREGIONSUM": ("DISPATCH", "REGIONSUM"),
     "DUDETAILSUMMARY": ("PARTICIPANT_REGISTRATION", "DUDETAILSUMMARY"),
     "INTERCONNECTOR": ("MARKET_CONFIG", "INTERCONNECTOR"),
+    "MNSP_INTERCONNECTOR": ("PARTICIPANT_REGISTRATION", "MNSP_INTERCONNECTOR"),
+    "INTERCONNECTORCONSTRAINT": ("MARKET_CONFIG", "INTERCONNECTORCONSTRAINT"),
+    "LOSSMODEL": ("MARKET_CONFIG", "LOSSMODEL"),
+    "LOSSFACTORMODEL": ("MARKET_CONFIG", "LOSSFACTORMODEL"),
 }
 
 
@@ -66,6 +70,17 @@ def test_parse_mms_zip_accepts_live_mmsdm_record_contracts(
 
     assert list(frame.columns) == ["ID", "REGIONFROM", "REGIONTO"]
     assert frame.to_dict("records") == [{"ID": "TEST", "REGIONFROM": "NSW1", "REGIONTO": "SA1"}]
+
+
+def test_solver_input_tables_use_live_record_contracts():
+    expected = {
+        "MNSP_INTERCONNECTOR": ("PARTICIPANT_REGISTRATION", "MNSP_INTERCONNECTOR"),
+        "INTERCONNECTORCONSTRAINT": ("MARKET_CONFIG", "INTERCONNECTORCONSTRAINT"),
+        "LOSSMODEL": ("MARKET_CONFIG", "LOSSMODEL"),
+        "LOSSFACTORMODEL": ("MARKET_CONFIG", "LOSSFACTORMODEL"),
+    }
+
+    assert {table: MMS_RECORD_CONTRACTS[table] for table in expected} == expected
 
 
 @pytest.mark.parametrize("table_name,record_class,record_type", [

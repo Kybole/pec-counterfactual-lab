@@ -13,6 +13,13 @@ MILESTONE1_MMS_TABLES = (
     "INTERCONNECTOR",
 )
 
+MILESTONE2_MMS_TABLES = (
+    "MNSP_INTERCONNECTOR",
+    "INTERCONNECTORCONSTRAINT",
+    "LOSSMODEL",
+    "LOSSFACTORMODEL",
+)
+
 
 @dataclass(frozen=True)
 class ArchiveSpec:
@@ -64,3 +71,17 @@ def milestone1_archive_specs(day: date) -> tuple[ArchiveSpec, ...]:
         nemde_daily_archive(day),
         *(mms_monthly_archive(table, day.year, day.month) for table in MILESTONE1_MMS_TABLES),
     )
+
+
+def milestone2_archive_specs(day: date) -> tuple[ArchiveSpec, ...]:
+    tables = (
+        "DUDETAILSUMMARY",
+        "DISPATCHLOAD",
+        "MNSP_INTERCONNECTOR",
+        "INTERCONNECTORCONSTRAINT",
+        "INTERCONNECTOR",
+        "DISPATCHREGIONSUM",
+        "LOSSMODEL",
+        "LOSSFACTORMODEL",
+    )
+    return tuple(mms_monthly_archive(table, day.year, day.month) for table in tables)
