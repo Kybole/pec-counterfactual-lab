@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime
+from pathlib import Path
+
+import pandas as pd
+from nempy.historical_inputs import mms_db
+
+from pec_lab.data.mms import parse_mms_zip
+
+
+SOLVER_MMS_TABLES: tuple[str, ...] = (
+    "DUDETAILSUMMARY",
+    "DISPATCHLOAD",
+    "MNSP_INTERCONNECTOR",
+    "INTERCONNECTORCONSTRAINT",
+    "INTERCONNECTOR",
+    "DISPATCHREGIONSUM",
+    "LOSSMODEL",
+    "LOSSFACTORMODEL",
+    "DISPATCHINTERCONNECTORRES",
+)
+
+_MARKET_DAY_TABLES = {
+    "DISPATCHLOAD",
+    "DISPATCHREGIONSUM",
+    "DISPATCHINTERCONNECTORRES",
+}
+_DATETIME_COLUMNS = {
+    "SETTLEMENTDATE",
+    "START_DATE",
+    "END_DATE",
+    "EFFECTIVEDATE",
+}
+_REPEATED_KEY_TABLES = ("LOSSMODEL", "LOSSFACTORMODEL")
+_NEMPY_DATETIME_FORMAT = "%Y/%m/%d %H:%M:%S"
+
+
+def _filter_to_market_day(frame: pd.DataFrame, event_day: date) -> pd.DataFrame:
+    timestamps = pd.to_datetime(frame["SETTLEMENTDATE"], format="mixed", errors="raise")
+    start = pd.Timestamp(event_day)
+    end = start + pd.Timedelta(days=1, hours=4)
+    return frame.loc[timestamps.between(start, end, inclusive="both")].copy()
+
+
+def _normalise_datetime_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    frame = frame.copy()
+    for column in _DATETIME_COLUMNS.intersection(frame.columns):
+        frame[column] = frame[column].map(_format_datetime)
+    return frame
+
+
+def _format_datetime(value: object) -> str | None:
+    if value is None or pd.isna(value):
+        return None
+    if isinstance(value, datetime):
+        return value.strftime(_NEMPY_DATETIME_FORMAT)
+
+    text = str(value).strip()
+    if not text:
+        return None
+    for input_format in (_NEMPY_DATETIME_FORMAT, "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(text, input_format).strftime(
+                _NEMPY_DATETIME_FORMAT
+            )
+        except ValueError:
+            continue
+    raise ValueError(f"Unsupported MMS datetime value: {value!r}")
+
+
+def _allow_repeated_loss_model_rows(
+    connection: sqlite3.Connection, manager: mms_db.DBManager
+) -> None:
+    """Retain nempy's columns while removing two incomplete primary keys.
+
+    Nempy 3.0.3 omits LOSSSEGMENT and REGIONID respectively from the declared
+    LOSSMODEL and LOSSFACTORMODEL primary keys. Real MMSDM data repeats the
+    declared keys, and nempy's own ``set_data`` path replaces these tables
+    without primary-key constraints.
+    """
+    for table_name in _REPEATED_KEY_TABLES:
+        table = getattr(manager, table_name)
+        columns = ", ".join(
+            f'"{column}" {table.columns_types[column]}' for column in table.table_columns
+        )
+        connection.execute(f'DROP TABLE "{table_name}"')
+        connection.execute(f'CREATE TABLE "{table_name}" ({columns})')
+
+
+def build_solver_database(
+    zip_paths: dict[str, Path], db_path: Path, event_day: date
+) -> Path:
+    """Build a nempy-readable sqlite database from immutable local MMSDM zips."""
+    db_path = Path(db_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_path.unlink(missing_ok=True)
+
+    connection = sqlite3.connect(str(db_path))
+    try:
+        manager = mms_db.DBManager(connection=connection)
+        manager.create_tables()
+        _allow_repeated_loss_model_rows(connection, manager)
+
+        for table_name in SOLVER_MMS_TABLES:
+            frame = parse_mms_zip(Path(zip_paths[table_name]), table_name)
+            table_columns = getattr(manager, table_name).table_columns
+            columns = [column for column in table_columns if column in frame.columns]
+            frame = frame.loc[:, columns]
+            if table_name in _MARKET_DAY_TABLES:
+                frame = _filter_to_market_day(frame, event_day)
+            frame = _normalise_datetime_columns(frame)
+            frame.to_sql(
+                table_name,
+                con=connection,
+                if_exists="append",
+                index=False,
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+    return db_path
