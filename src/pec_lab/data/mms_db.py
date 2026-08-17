@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import sqlite3
+import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
@@ -33,7 +35,10 @@ _DATETIME_COLUMNS = {
     "END_DATE",
     "EFFECTIVEDATE",
 }
-_REPEATED_KEY_TABLES = ("LOSSMODEL", "LOSSFACTORMODEL")
+_REPEATED_KEY_COLUMNS = {
+    "LOSSMODEL": "LOSSSEGMENT",
+    "LOSSFACTORMODEL": "REGIONID",
+}
 _NEMPY_DATETIME_FORMAT = "%Y/%m/%d %H:%M:%S"
 
 
@@ -80,8 +85,13 @@ def _allow_repeated_loss_model_rows(
     declared keys, and nempy's own ``set_data`` path replaces these tables
     without primary-key constraints.
     """
-    for table_name in _REPEATED_KEY_TABLES:
+    for table_name, repeated_key_column in _REPEATED_KEY_COLUMNS.items():
         table = getattr(manager, table_name)
+        if (
+            repeated_key_column not in table.table_columns
+            or repeated_key_column in table.table_primary_keys
+        ):
+            continue
         columns = ", ".join(
             f'"{column}" {table.columns_types[column]}' for column in table.table_columns
         )
@@ -95,30 +105,51 @@ def build_solver_database(
     """Build a nempy-readable sqlite database from immutable local MMSDM zips."""
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    db_path.unlink(missing_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{db_path.name}.",
+        suffix=".tmp",
+        dir=db_path.parent,
+    )
+    os.close(descriptor)
+    temporary_path = Path(temporary_name)
 
-    connection = sqlite3.connect(str(db_path))
     try:
-        manager = mms_db.DBManager(connection=connection)
-        manager.create_tables()
-        _allow_repeated_loss_model_rows(connection, manager)
+        connection = sqlite3.connect(str(temporary_path))
+        try:
+            manager = mms_db.DBManager(connection=connection)
+            manager.create_tables()
+            _allow_repeated_loss_model_rows(connection, manager)
 
-        for table_name in SOLVER_MMS_TABLES:
-            frame = parse_mms_zip(Path(zip_paths[table_name]), table_name)
-            table_columns = getattr(manager, table_name).table_columns
-            columns = [column for column in table_columns if column in frame.columns]
-            frame = frame.loc[:, columns]
-            if table_name in _MARKET_DAY_TABLES:
-                frame = _filter_to_market_day(frame, event_day)
-            frame = _normalise_datetime_columns(frame)
-            frame.to_sql(
-                table_name,
-                con=connection,
-                if_exists="append",
-                index=False,
-            )
-        connection.commit()
-    finally:
-        connection.close()
+            for table_name in SOLVER_MMS_TABLES:
+                frame = parse_mms_zip(Path(zip_paths[table_name]), table_name)
+                if (
+                    table_name in _MARKET_DAY_TABLES
+                    and "INTERVENTION" in frame.columns
+                ):
+                    intervention = pd.to_numeric(
+                        frame["INTERVENTION"], errors="coerce"
+                    )
+                    frame = frame.loc[intervention.eq(0)].copy()
+                table_columns = getattr(manager, table_name).table_columns
+                columns = [
+                    column for column in table_columns if column in frame.columns
+                ]
+                frame = frame.loc[:, columns]
+                if table_name in _MARKET_DAY_TABLES:
+                    frame = _filter_to_market_day(frame, event_day)
+                frame = _normalise_datetime_columns(frame)
+                frame.to_sql(
+                    table_name,
+                    con=connection,
+                    if_exists="append",
+                    index=False,
+                )
+            connection.commit()
+        finally:
+            connection.close()
+        os.replace(temporary_path, db_path)
+    except BaseException:
+        temporary_path.unlink(missing_ok=True)
+        raise
 
     return db_path
