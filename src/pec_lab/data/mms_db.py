@@ -138,6 +138,13 @@ def build_solver_database(
                 if table_name in _MARKET_DAY_TABLES:
                     frame = _filter_to_market_day(frame, event_day)
                 frame = _normalise_datetime_columns(frame)
+                # Store empty CSV fields as NULL, matching the NaN produced
+                # by the pandas read_csv path in nempy's own downloader.
+                # Empty strings bypass sqlite's REAL type affinity and would
+                # surface as object-dtype columns when nempy reads them back
+                # (e.g. MNSP_INTERCONNECTOR.FROM_REGION_TLF for the
+                # decommissioned Directlink/Murraylink MNSP rows).
+                frame = frame.replace({"": None})
                 frame.to_sql(
                     table_name,
                     con=connection,
