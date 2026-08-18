@@ -548,6 +548,31 @@ def test_energy_balance_residual_zero_when_reconciled():
     assert row["residual"] == pytest.approx(0.0)
 
 
+def test_energy_balance_includes_transmission_loss_accounting():
+    # Recorded real-solve fact (2024-07-28 20:10): nempy books the MNSP
+    # link transmission-loss-factor adjustment (Basslink BLNKVIC exporting
+    # from VIC1 at TLF 0.9852) in region_summary.transmission_losses; the
+    # regional balance only reconciles when that column is netted like
+    # interconnector losses.
+    region_summary = pd.DataFrame(
+        {
+            "region": ["VIC1"],
+            "dispatch": [7554.9],
+            "inflow": [-477.2],
+            "transmission_losses": [-3.2],
+            "interconnector_losses": [21.7],
+        }
+    )
+    actual_regions = pd.DataFrame({"regionid": ["VIC1"], "totaldemand": [7059.2]})
+
+    out = compute_energy_balance(region_summary, actual_regions)
+    row = out.iloc[0]
+
+    # residual = 7554.9 + (-477.2 - 21.7 - (-3.2)) - 7059.2
+    assert row["net_import"] == pytest.approx(-495.7)
+    assert row["residual"] == pytest.approx(0.0, abs=1e-9)
+
+
 # ---------------------------------------------------------------------------
 # analyse_marginal_mechanism
 # ---------------------------------------------------------------------------

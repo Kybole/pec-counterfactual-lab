@@ -292,10 +292,14 @@ def compute_energy_balance(
 
     ``region_summary`` follows the nempy region dispatch summary convention:
     ``dispatch`` (net unit dispatch), ``inflow`` (net interconnector inflow
-    excluding losses) and loss attribution columns. Demand comes from
-    ``actual/regions.parquet`` TOTALDEMAND, which is also the solve's demand
-    input, so ``residual`` measures internal model reconciliation
-    (SPEC section 7.2: balance reconciled after modelled losses).
+    excluding losses) and loss attribution columns. Both loss columns are
+    netted: ``interconnector_losses`` (loss-share attribution of segment
+    losses) and ``transmission_losses`` (MNSP link transmission-loss-factor
+    adjustments, e.g. Basslink's VIC-side TLF 0.9852 books ~3.2 MW to VIC1
+    for this event's interval). Demand comes from ``actual/regions.parquet``
+    TOTALDEMAND, which is also the solve's demand input, so ``residual``
+    measures internal model reconciliation (SPEC section 7.2: balance
+    reconciled after modelled losses).
     """
     out = region_summary.copy()
     for optional in ("inflow", "transmission_losses", "interconnector_losses"):
@@ -304,7 +308,9 @@ def compute_energy_balance(
     demand = actual_regions.set_index("regionid")["totaldemand"]
     out["generation"] = out["dispatch"]
     out["demand"] = out["region"].map(demand).fillna(0.0)
-    out["net_import"] = out["inflow"] - out["interconnector_losses"]
+    out["net_import"] = (
+        out["inflow"] - out["interconnector_losses"] - out["transmission_losses"]
+    )
     out["residual"] = out["generation"] + out["net_import"] - out["demand"]
     return out.loc[
         :, ["region", "generation", "demand", "net_import", "residual"]
