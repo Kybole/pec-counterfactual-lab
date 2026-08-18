@@ -23,6 +23,9 @@ def _perfect_metrics() -> dict[str, float]:
         "sa_price_delta_abs": 0.0,
         "sa_price_delta_pct": 0.0,
         "binding_set_jaccard": 1.0,
+        "actual_binding_sets_total": 2.0,
+        "actual_binding_sets_evaluable": 2.0,
+        "actual_binding_sets_excluded": 0.0,
         "model_band_match_all": 1.0,
         "same_mechanism_all": 1.0,
         "energy_balance_max_residual_mw": 0.0,
@@ -123,3 +126,20 @@ def test_reasons_mention_failed_check():
 
     joined = " ".join(grade.reasons).lower()
     assert "dispatch" in joined
+
+
+def test_reasons_disclose_binding_set_coverage():
+    # The binding-set reason must state how many of the actually-binding
+    # constraint sets were evaluable, so an incomplete comparison can never
+    # read as silent confidence (e.g. "3 of 15 actual binding sets evaluable").
+    grade = grade_validation(
+        _evidence(
+            actual_binding_sets_total=15.0,
+            actual_binding_sets_evaluable=3.0,
+            actual_binding_sets_excluded=12.0,
+        )
+    )
+
+    joined = " ".join(grade.reasons)
+    assert "3 of 15 actual binding sets evaluable" in joined
+    assert "12 excluded" in joined

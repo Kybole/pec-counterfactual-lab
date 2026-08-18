@@ -66,9 +66,15 @@ def grade_validation(evidence: ValidationEvidence) -> ValidationGrade:
     )
 
     binding_ok = m["binding_set_jaccard"] >= BINDING_SET_JACCARD_MIN
+    # The Jaccard is computed over evaluable sets only, so the coverage of
+    # the actually-binding sets must be disclosed alongside it — agreement
+    # over a subset must never read as agreement over everything.
     reasons.append(
         f"binding-constraint set {'agreed' if binding_ok else 'disagreed'}: "
-        f"Jaccard {m['binding_set_jaccard']:.2f} (min {BINDING_SET_JACCARD_MIN})"
+        f"Jaccard {m['binding_set_jaccard']:.2f} (min {BINDING_SET_JACCARD_MIN}); "
+        f"{m['actual_binding_sets_evaluable']:.0f} of "
+        f"{m['actual_binding_sets_total']:.0f} actual binding sets evaluable, "
+        f"{m['actual_binding_sets_excluded']:.0f} excluded from the comparison"
     )
 
     model_price_explained = m["model_band_match_all"] >= 1.0

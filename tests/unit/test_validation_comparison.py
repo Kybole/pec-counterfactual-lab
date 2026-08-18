@@ -124,10 +124,10 @@ def test_compare_interconnectors_reports_delta():
 def _constraint_tables():
     unit_lhs = pd.DataFrame(
         {
-            "set": ["S_BIND", "S_SLACK", "S_REGION"],
-            "unit": ["A", "A", "A"],
-            "service": ["ENOF", "ENOF", "ENOF"],
-            "coefficient": [1.0, 1.0, 1.0],
+            "set": ["S_BIND", "S_SLACK", "S_REGION", "S_FCAS"],
+            "unit": ["A", "A", "A", "A"],
+            "service": ["ENOF", "ENOF", "ENOF", "R6SE"],
+            "coefficient": [1.0, 1.0, 1.0, 1.0],
         }
     )
     ic_lhs = pd.DataFrame(
@@ -137,13 +137,16 @@ def _constraint_tables():
         {"set": ["S_REGION"], "region": ["NSW1"], "service": ["R6SE"], "coefficient": [1.0]}
     )
     rhs = pd.DataFrame(
-        {"set": ["S_BIND", "S_SLACK", "S_REGION", "S_IC"], "rhs": [100.0, 200.0, 50.0, 150.0]}
+        {
+            "set": ["S_BIND", "S_SLACK", "S_REGION", "S_IC", "S_FCAS"],
+            "rhs": [100.0, 200.0, 50.0, 150.0, 30.0],
+        }
     )
     ctype = pd.DataFrame(
         {
-            "set": ["S_BIND", "S_SLACK", "S_REGION", "S_IC"],
-            "type": ["LE", "LE", "LE", "GE"],
-            "cost": [1.0e6] * 4,
+            "set": ["S_BIND", "S_SLACK", "S_REGION", "S_IC", "S_FCAS"],
+            "type": ["LE", "LE", "LE", "GE", "LE"],
+            "cost": [1.0e6] * 5,
         }
     )
     return unit_lhs, ic_lhs, region_lhs, rhs, ctype
@@ -157,9 +160,9 @@ def test_compare_binding_constraints_slack_and_actual_marginal_value():
     model_flows = pd.DataFrame({"interconnector": ["V-S-MNSP1"], "flow": [150.0]})
     actual_constraints = pd.DataFrame(
         {
-            "constraintid": ["S_BIND", "S_SLACK", "S_REGION", "S_IC"],
-            "rhs": [100.0, 200.0, 50.0, 150.0],
-            "marginalvalue": [-55.0, 0.0, -1.0, 20.0],
+            "constraintid": ["S_BIND", "S_SLACK", "S_REGION", "S_IC", "S_FCAS"],
+            "rhs": [100.0, 200.0, 50.0, 150.0, 30.0],
+            "marginalvalue": [-55.0, 0.0, -1.0, 20.0, 0.0],
         }
     )
 
@@ -168,10 +171,16 @@ def test_compare_binding_constraints_slack_and_actual_marginal_value():
     )
     out = out.set_index("set")
 
-    # region-term constraints are not evaluable from the DispatchResult and are excluded
-    assert "S_REGION" not in out.index
+    # non-evaluable sets are kept with evaluable=False (honest coverage
+    # disclosure) but never flagged as model binding
+    assert bool(out.loc["S_REGION", "evaluable"]) is False
+    assert bool(out.loc["S_REGION", "model_binding"]) is False
+    assert bool(out.loc["S_REGION", "actual_binding"]) is True
+    assert bool(out.loc["S_FCAS", "evaluable"]) is False
+    assert bool(out.loc["S_FCAS", "model_binding"]) is False
 
     # LE with lhs == rhs -> model binding; actual marginalvalue != 0 -> actual binding
+    assert bool(out.loc["S_BIND", "evaluable"]) is True
     assert bool(out.loc["S_BIND", "model_binding"]) is True
     assert bool(out.loc["S_BIND", "actual_binding"]) is True
 
@@ -184,6 +193,125 @@ def test_compare_binding_constraints_slack_and_actual_marginal_value():
     assert bool(out.loc["S_IC", "actual_binding"]) is True
 
     assert out.loc["S_BIND", "rhs"] == pytest.approx(100.0)
+
+
+def _bdu_constraint_tables(rhs_value: float):
+    unit_lhs = pd.DataFrame(
+        {"set": ["S_BDU"], "unit": ["BDU1"], "service": ["BDOF"], "coefficient": [1.0]}
+    )
+    ic_lhs = pd.DataFrame({"set": [], "interconnector": [], "coefficient": []})
+    region_lhs = pd.DataFrame({"set": [], "region": [], "service": [], "coefficient": []})
+    rhs = pd.DataFrame({"set": ["S_BDU"], "rhs": [rhs_value]})
+    ctype = pd.DataFrame({"set": ["S_BDU"], "type": ["LE"], "cost": [1e6]})
+    return unit_lhs, ic_lhs, region_lhs, rhs, ctype
+
+
+def test_bdof_set_is_evaluable_and_uses_net_generator_minus_load_dispatch():
+    # Verified convention (fixture V^^SML_NIL_3 + nempy variable_ids.bids):
+    # a BDOF LHS term applies coefficient x net MW, where net = generator
+    # dispatch - load dispatch (generation positive). Net 15 - 5 = 10 == rhs
+    # -> binding.
+    unit_lhs, ic_lhs, region_lhs, rhs, ctype = _bdu_constraint_tables(10.0)
+    model_dispatch = pd.DataFrame(
+        {
+            "unit": ["BDU1", "BDU1"],
+            "dispatch_type": ["generator", "load"],
+            "service": ["energy", "energy"],
+            "dispatch": [15.0, 5.0],
+        }
+    )
+    model_flows = pd.DataFrame({"interconnector": [], "flow": []})
+    actual_constraints = pd.DataFrame(
+        {"constraintid": ["S_BDU"], "rhs": [10.0], "marginalvalue": [-100.0], "lhs": ["10"]}
+    )
+
+    out = compare_binding_constraints(
+        model_dispatch, model_flows, actual_constraints, unit_lhs, ic_lhs, region_lhs, rhs, ctype
+    )
+    row = out.set_index("set").loc["S_BDU"]
+
+    assert bool(row["evaluable"]) is True
+    assert bool(row["model_binding"]) is True
+    assert bool(row["actual_binding"]) is True
+
+
+def test_bdof_net_not_gross_sum_of_both_sides():
+    # Gross gen+load (15 + 5 = 20) would exceed rhs 15 and wrongly flag
+    # binding; the correct net (15 - 5 = 10) leaves 5 MW slack.
+    unit_lhs, ic_lhs, region_lhs, rhs, ctype = _bdu_constraint_tables(15.0)
+    model_dispatch = pd.DataFrame(
+        {
+            "unit": ["BDU1", "BDU1"],
+            "dispatch_type": ["generator", "load"],
+            "service": ["energy", "energy"],
+            "dispatch": [15.0, 5.0],
+        }
+    )
+    model_flows = pd.DataFrame({"interconnector": [], "flow": []})
+    actual_constraints = pd.DataFrame(
+        {"constraintid": ["S_BDU"], "rhs": [15.0], "marginalvalue": [0.0], "lhs": ["10"]}
+    )
+
+    out = compare_binding_constraints(
+        model_dispatch, model_flows, actual_constraints, unit_lhs, ic_lhs, region_lhs, rhs, ctype
+    )
+    row = out.set_index("set").loc["S_BDU"]
+
+    assert bool(row["model_binding"]) is False
+
+
+def test_bdof_without_dispatch_type_column_treats_dispatch_as_net():
+    # Frames without a dispatch_type column (e.g. actuals echoed back as a
+    # model) carry TOTALCLEARED-convention net MW for bidirectional units.
+    unit_lhs, ic_lhs, region_lhs, rhs, ctype = _bdu_constraint_tables(10.0)
+    model_dispatch = pd.DataFrame(
+        {"unit": ["BDU1"], "service": ["energy"], "dispatch": [10.0]}
+    )
+    model_flows = pd.DataFrame({"interconnector": [], "flow": []})
+    actual_constraints = pd.DataFrame(
+        {"constraintid": ["S_BDU"], "rhs": [10.0], "marginalvalue": [-100.0], "lhs": ["10"]}
+    )
+
+    out = compare_binding_constraints(
+        model_dispatch, model_flows, actual_constraints, unit_lhs, ic_lhs, region_lhs, rhs, ctype
+    )
+    row = out.set_index("set").loc["S_BDU"]
+
+    assert bool(row["evaluable"]) is True
+    assert bool(row["model_binding"]) is True
+
+
+def test_ldof_with_dispatch_type_uses_load_side_consumption():
+    # LDOF terms apply to a load DUID's consumption MW (positive), matching
+    # the AEMO convention where TOTALCLEARED for a load is positive; a
+    # generator-side row of the same name must not contribute.
+    unit_lhs = pd.DataFrame(
+        {"set": ["S_LOAD"], "unit": ["LOAD1"], "service": ["LDOF"], "coefficient": [1.0]}
+    )
+    ic_lhs = pd.DataFrame({"set": [], "interconnector": [], "coefficient": []})
+    region_lhs = pd.DataFrame({"set": [], "region": [], "service": [], "coefficient": []})
+    rhs = pd.DataFrame({"set": ["S_LOAD"], "rhs": [25.0]})
+    ctype = pd.DataFrame({"set": ["S_LOAD"], "type": ["LE"], "cost": [1e6]})
+    model_dispatch = pd.DataFrame(
+        {
+            "unit": ["LOAD1"],
+            "dispatch_type": ["load"],
+            "service": ["energy"],
+            "dispatch": [25.0],
+        }
+    )
+    model_flows = pd.DataFrame({"interconnector": [], "flow": []})
+    actual_constraints = pd.DataFrame(
+        {"constraintid": ["S_LOAD"], "rhs": [25.0], "marginalvalue": [-5.0], "lhs": ["25"]}
+    )
+
+    out = compare_binding_constraints(
+        model_dispatch, model_flows, actual_constraints, unit_lhs, ic_lhs, region_lhs, rhs, ctype
+    )
+    row = out.set_index("set").loc["S_LOAD"]
+
+    assert bool(row["evaluable"]) is True
+    assert bool(row["model_binding"]) is True
 
 
 def test_binding_degenerate_at_limit_with_zero_marginal_value_is_flagged():
@@ -278,6 +406,76 @@ def test_metrics_jaccard_ignores_degenerate_binding_rows():
         marginal_analysis,
     )
 
+    assert metrics["binding_set_jaccard"] == pytest.approx(1.0)
+
+
+def test_metrics_report_binding_coverage_over_non_evaluable_sets():
+    # An actually-binding set that the model cannot evaluate must not
+    # silently vanish: the Jaccard stays over evaluable sets, but the
+    # coverage metrics disclose how many binding sets were excluded.
+    constraint_comparison = pd.DataFrame(
+        {
+            "set": ["S_BIND", "S_FCAS_BIND", "S_SLACK"],
+            "actual_binding": [True, True, False],
+            "model_binding": [True, False, False],
+            "rhs": [100.0, 30.0, 200.0],
+            "degenerate": [False, False, False],
+            "evaluable": [True, False, True],
+        }
+    )
+    price_comparison = pd.DataFrame(
+        {
+            "region": ["SA1"],
+            "actual_rrp": [12500.0],
+            "model_price": [12500.0],
+            "delta": [0.0],
+        }
+    )
+    dispatch_comparison = pd.DataFrame(
+        {
+            "duid": ["A"],
+            "actual_mw": [100.0],
+            "model_mw": [100.0],
+            "delta": [0.0],
+            "within_tolerance": [True],
+        }
+    )
+    interconnector_comparison = pd.DataFrame(
+        {"id": ["V-S-MNSP1"], "actual_flow": [150.0], "model_flow": [150.0], "delta": [0.0]}
+    )
+    energy_balance = pd.DataFrame(
+        {
+            "region": ["SA1"],
+            "generation": [100.0],
+            "demand": [100.0],
+            "net_import": [0.0],
+            "residual": [0.0],
+        }
+    )
+    marginal_analysis = pd.DataFrame(
+        {
+            "region": ["SA1"],
+            "actual_marginal_band_price_match": [True],
+            "model_marginal_band_price_match": [True],
+            "same_mechanism": [True],
+        }
+    )
+
+    from pec_lab.validation.comparison import compute_metrics
+
+    metrics = compute_metrics(
+        price_comparison,
+        dispatch_comparison,
+        interconnector_comparison,
+        constraint_comparison,
+        energy_balance,
+        marginal_analysis,
+    )
+
+    assert metrics["actual_binding_sets_total"] == pytest.approx(2.0)
+    assert metrics["actual_binding_sets_evaluable"] == pytest.approx(1.0)
+    assert metrics["actual_binding_sets_excluded"] == pytest.approx(1.0)
+    # the excluded binding set must not degrade the Jaccard over evaluable sets
     assert metrics["binding_set_jaccard"] == pytest.approx(1.0)
 
 
@@ -645,6 +843,9 @@ def test_build_validation_evidence_perfect_model(tmp_path):
     assert m["max_price_delta"] == pytest.approx(0.0)
     assert m["sa_price_delta_pct"] == pytest.approx(0.0)
     assert m["binding_set_jaccard"] == pytest.approx(1.0)
+    assert m["actual_binding_sets_total"] == pytest.approx(1.0)
+    assert m["actual_binding_sets_evaluable"] == pytest.approx(1.0)
+    assert m["actual_binding_sets_excluded"] == pytest.approx(0.0)
     assert m["model_band_match_all"] == pytest.approx(1.0)
     assert m["same_mechanism_all"] == pytest.approx(1.0)
     assert m["energy_balance_max_residual_mw"] == pytest.approx(0.0)
