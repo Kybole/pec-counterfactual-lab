@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
+import pandas as pd
 import yaml
 
 from pec_lab.data import manifest as manifest_provenance
@@ -33,6 +34,7 @@ from pec_lab.data.mms_db import (
     verify_solver_database_reuse,
 )
 from pec_lab.domain.results import DispatchResult, HistoricalCaseSource
+from pec_lab.domain.time import NEM_TZ
 from pec_lab.engine.interface import DispatchEngine
 from pec_lab.engine.nempy_engine import (
     NempyDispatchEngine,
@@ -145,6 +147,36 @@ def _write_model_outputs(
     }
     (model_dir / "solve_metadata.json").write_text(
         json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def load_model_result(model_dir: Path) -> DispatchResult:
+    """Rebuild the :class:`DispatchResult` saved by :func:`reconstruct_historical`.
+
+    Reads the model parquet frames and ``solve_metadata.json`` from a
+    scenario's ``model/`` directory, so downstream steps (validation,
+    reporting) can run without re-solving.
+    """
+    model_dir = Path(model_dir)
+    metadata_file = model_dir / "solve_metadata.json"
+    if not metadata_file.exists():
+        raise FileNotFoundError(
+            "Not a reconstructed model directory "
+            f"(solve_metadata.json missing): {model_dir}"
+        )
+    metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+    frames = {
+        attribute: pd.read_parquet(model_dir / filename)
+        for filename, attribute in _MODEL_PARQUET_FRAMES
+    }
+    interval = datetime.strptime(
+        metadata["interval"], "%Y/%m/%d %H:%M:%S"
+    ).replace(tzinfo=NEM_TZ)
+    return DispatchResult(
+        interval=interval,
+        solver_name=metadata["solver_name"],
+        over_constrained_rerun=metadata["over_constrained_rerun"],
+        **frames,
     )
 
 

@@ -88,6 +88,49 @@ def test_compare_dispatch_uses_energy_service_only():
     assert out.loc[out["duid"] == "A", "model_mw"].iloc[0] == pytest.approx(100.0)
 
 
+def test_compare_dispatch_nets_bidirectional_units_by_dispatch_type():
+    # A bidirectional unit's TOTALCLEARED is net MW (generation positive),
+    # so a model frame carrying separate generator/load energy rows must be
+    # netted, not gross-summed (gross 5 + 30 = 35 vs correct net -25).
+    model = pd.DataFrame(
+        {
+            "unit": ["BDU1", "BDU1"],
+            "dispatch_type": ["generator", "load"],
+            "service": ["energy", "energy"],
+            "dispatch": [5.0, 30.0],
+        }
+    )
+    actual = pd.DataFrame({"duid": ["BDU1"], "totalcleared": [-25.0]})
+
+    out = compare_dispatch(model, actual).set_index("duid")
+
+    assert out.loc["BDU1", "model_mw"] == pytest.approx(-25.0)
+    assert out.loc["BDU1", "delta"] == pytest.approx(0.0)
+    assert bool(out.loc["BDU1", "within_tolerance"]) is True
+
+
+def test_compare_dispatch_keeps_pure_load_consumption_positive():
+    # Recorded fixture fact (GANNBL1): a load-only DUID's TOTALCLEARED is
+    # positive consumption, matching the model's load-side dispatch sign.
+    model = pd.DataFrame(
+        {
+            "unit": ["LOAD1", "GEN1"],
+            "dispatch_type": ["load", "generator"],
+            "service": ["energy", "energy"],
+            "dispatch": [25.0, 100.0],
+        }
+    )
+    actual = pd.DataFrame(
+        {"duid": ["LOAD1", "GEN1"], "totalcleared": [25.0, 100.0]}
+    )
+
+    out = compare_dispatch(model, actual).set_index("duid")
+
+    assert out.loc["LOAD1", "model_mw"] == pytest.approx(25.0)
+    assert out.loc["GEN1", "model_mw"] == pytest.approx(100.0)
+    assert bool(out.loc["LOAD1", "within_tolerance"]) is True
+
+
 def test_compare_dispatch_treats_missing_model_unit_as_zero():
     model = pd.DataFrame({"unit": ["A"], "service": ["energy"], "dispatch": [10.0]})
     actual = pd.DataFrame({"duid": ["A", "B"], "totalcleared": [10.0, 50.0]})

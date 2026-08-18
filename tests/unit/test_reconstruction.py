@@ -20,6 +20,7 @@ from pec_lab.domain.results import DispatchResult
 from pec_lab.domain.time import NEM_TZ
 from pec_lab.historical.reconstruction import (
     ReconstructionConfig,
+    load_model_result,
     reconstruct_historical,
 )
 
@@ -408,6 +409,48 @@ def test_reconstruct_builds_db_from_raw_zips_when_missing(
         _zip_name(table): hashlib.sha256(payload).hexdigest()
         for table, payload in zip_bytes.items()
     }
+
+
+def test_load_model_result_round_trips_written_outputs(
+    tmp_path: Path, monkeypatch, clean_provenance
+):
+    scenario_dir = _write_frozen_scenario(tmp_path / "scenarios")
+    raw_root = tmp_path / "raw"
+    cache_root = tmp_path / "cache"
+    _install_solver_zips(raw_root)
+    _record_rebuilds(monkeypatch)
+    engine = FakeEngine()
+
+    model_dir = reconstruct_historical(
+        ReconstructionConfig(
+            scenario_dir=scenario_dir, raw_root=raw_root, cache_root=cache_root
+        ),
+        engine=engine,
+    )
+
+    result = load_model_result(model_dir)
+
+    [case] = engine.cases
+    expected = _canned_result(case.interval)
+    assert result.interval == datetime(2024, 7, 28, 20, 10, tzinfo=NEM_TZ)
+    assert result.solver_name == "fake-solver"
+    assert result.over_constrained_rerun is False
+    for attribute in (
+        "energy_prices",
+        "unit_dispatch",
+        "interconnector_flows",
+        "region_summary",
+        "fcas_prices",
+        "generic_constraint_sets",
+    ):
+        pd.testing.assert_frame_equal(
+            getattr(result, attribute), getattr(expected, attribute)
+        )
+
+
+def test_load_model_result_requires_a_reconstructed_model_directory(tmp_path: Path):
+    with pytest.raises(FileNotFoundError, match="solve_metadata.json"):
+        load_model_result(tmp_path / "model")
 
 
 def test_reconstruct_rejects_dirty_generation_inputs_before_any_output(

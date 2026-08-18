@@ -97,18 +97,44 @@ def compare_prices(model_prices: pd.DataFrame, actual_prices: pd.DataFrame) -> p
     return out.loc[:, ["region", "actual_rrp", "model_price", "delta"]].reset_index(drop=True)
 
 
+def _energy_dispatch_totalcleared_convention(energy: pd.DataFrame) -> pd.Series:
+    """Per-unit energy dispatch in the AEMO TOTALCLEARED sign convention.
+
+    When the frame carries ``dispatch_type`` (engine output), the convention
+    verified against the fixture is: generator-only units report generation
+    MW (positive); load-only units report consumption MW (positive, recorded
+    fixture fact GANNBL1); bidirectional units report net MW = generator
+    side - load side (generation positive, post-IESS BDU convention, same as
+    the BDOF constraint treatment). Without ``dispatch_type`` the dispatch
+    values are taken as already following TOTALCLEARED (e.g. actuals echoed
+    back as a model).
+    """
+    if "dispatch_type" not in energy.columns:
+        return energy.groupby("unit")["dispatch"].sum()
+    is_load = energy["dispatch_type"] == "load"
+    gen_mw = energy[~is_load].groupby("unit")["dispatch"].sum()
+    load_mw = energy[is_load].groupby("unit")["dispatch"].sum()
+    net = gen_mw.sub(load_mw, fill_value=0.0)
+    load_only = load_mw.index.difference(gen_mw.index)
+    net.loc[load_only] = load_mw.loc[load_only]
+    return net
+
+
 def compare_dispatch(model_dispatch: pd.DataFrame, actual_dispatch: pd.DataFrame) -> pd.DataFrame:
     """Compare per-DUID energy dispatch (model) against TOTALCLEARED (actual).
 
     Only the model's ``energy`` service rows are compared; DUIDs missing from
     the model are treated as dispatched at 0 MW so a missing unit shows up as
-    an error rather than silently disappearing.
+    an error rather than silently disappearing. Model MW is mapped into the
+    TOTALCLEARED sign convention per
+    :func:`_energy_dispatch_totalcleared_convention`.
     """
     energy = model_dispatch[model_dispatch["service"] == "energy"]
     model = (
-        energy.groupby("unit", as_index=False)["dispatch"]
-        .sum()
-        .rename(columns={"unit": "duid", "dispatch": "model_mw"})
+        _energy_dispatch_totalcleared_convention(energy)
+        .rename("model_mw")
+        .rename_axis("duid")
+        .reset_index()
     )
     actual = actual_dispatch.loc[:, ["duid", "totalcleared"]].rename(
         columns={"totalcleared": "actual_mw"}

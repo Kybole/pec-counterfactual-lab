@@ -75,6 +75,40 @@ def xml_cache_file_name(cache_dir: Path, interval_string: str) -> str:
     return name
 
 
+def _net_interconnector_flows(
+    link_flows: pd.DataFrame, interconnector_definitions: pd.DataFrame
+) -> pd.DataFrame:
+    """Net per-link solved flows into one AEMO-convention row per interconnector.
+
+    nempy's SpotMarket returns MNSP interconnectors as one row per link
+    (e.g. Basslink T-V-MNSP1 as BLNKTAS and BLNKVIC, one per direction),
+    which is a solver-internal representation. The domain-level
+    ``DispatchResult`` reports each interconnector's net flow in the AEMO
+    MWFLOW sign convention (positive from the registered from-region to the
+    registered to-region).
+
+    The mapping from a link's flow to the interconnector's convention is the
+    ``generic_constraint_factor`` nempy carries from the AEMO
+    ``MNSP_INTERCONNECTOR.LHSFACTOR`` field (+1 for links aligned with the
+    registered direction and for all regulated interconnectors, -1 for
+    reverse links such as BLNKVIC). This is the same factor NEMDE uses to
+    evaluate interconnector terms of generic constraints, so netted flows
+    remain consistent with the constraint LHS coefficient tables.
+
+    Losses are physical MW per link and are summed unsigned.
+    """
+    factors = interconnector_definitions.set_index("link")[
+        "generic_constraint_factor"
+    ].astype(float)
+    signed = link_flows.copy()
+    signed["flow"] = signed["flow"] * signed["link"].map(factors)
+    return (
+        signed.groupby("interconnector", as_index=False)
+        .agg(flow=("flow", "sum"), losses=("losses", "sum"))
+        .loc[:, ["interconnector", "flow", "losses"]]
+    )
+
+
 def _make_xml_cache_manager(
     cache_dir: Path, interval_string: str
 ) -> xml_cache.XMLCacheManager:
@@ -143,7 +177,12 @@ class NempyDispatchEngine:
             self._apply_fcas(
                 market, unit_inputs, fast_start_profiles, violation_prices
             )
-            self._apply_network(market, interconnector_inputs)
+            interconnector_definitions = (
+                interconnector_inputs.get_interconnector_definitions()
+            )
+            self._apply_network(
+                market, interconnector_inputs, interconnector_definitions
+            )
             generic_rhs = self._apply_generic_constraints(market, constraint_inputs)
             self._apply_demand_and_tie_breaks(
                 market, demand_inputs, violation_prices
@@ -171,6 +210,7 @@ class NempyDispatchEngine:
                 market,
                 case,
                 generic_rhs,
+                interconnector_definitions,
                 over_constrained_rerun=over_constrained_rerun,
             )
         finally:
@@ -244,10 +284,9 @@ class NempyDispatchEngine:
     def _apply_network(
         market: markets.SpotMarket,
         interconnector_inputs: interconnectors.InterconnectorData,
+        interconnector_definitions: pd.DataFrame,
     ) -> None:
-        market.set_interconnectors(
-            interconnector_inputs.get_interconnector_definitions()
-        )
+        market.set_interconnectors(interconnector_definitions)
         loss_functions, interpolation_break_points = (
             interconnector_inputs.get_interconnector_loss_model()
         )
@@ -319,6 +358,7 @@ class NempyDispatchEngine:
         market,
         case: HistoricalCaseSource,
         generic_rhs: pd.DataFrame,
+        interconnector_definitions: pd.DataFrame,
         *,
         over_constrained_rerun: bool,
     ) -> DispatchResult:
@@ -326,7 +366,9 @@ class NempyDispatchEngine:
             interval=case.interval,
             energy_prices=market.get_energy_prices(),
             unit_dispatch=market.get_unit_dispatch(),
-            interconnector_flows=market.get_interconnector_flows(),
+            interconnector_flows=_net_interconnector_flows(
+                market.get_interconnector_flows(), interconnector_definitions
+            ),
             region_summary=market.get_region_dispatch_summary(),
             fcas_prices=market.get_fcas_prices(),
             generic_constraint_sets=generic_rhs,
