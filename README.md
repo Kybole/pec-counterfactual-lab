@@ -18,3 +18,26 @@ The command downloads one AEMO NEMDE daily archive plus selected July MMSDM tabl
 Raw AEMO archives and extraction caches are intentionally excluded from Git. The selected scenario manifest, selection metadata, and compact interval Parquet files are committed so the analytical input is reviewable without checking large archives into version control.
 
 Use `--no-download` to require the immutable raw cache to already exist.
+
+## Milestone 2: reconstruct and validate the frozen interval
+
+Run both commands from the repository root against a frozen scenario fixture
+produced by Milestone 1. The raw archives and caches from the Milestone 1 run
+must already be present.
+
+    python -m pec_lab.cli.reconstruct --scenario scenarios/2024-07-28-sa-scarcity/2010
+    python -m pec_lab.cli.validate --scenario scenarios/2024-07-28-sa-scarcity/2010
+
+`reconstruct` builds (or verifiably reuses) the solver database under
+`data/cache/solver/`, solves the frozen five-minute interval whole-NEM through
+the Nempy dispatch engine, and writes model outputs plus `solve_metadata.json`
+under the scenario's `model/` directory. `validate` compares those model
+outputs against the frozen AEMO actuals (regional prices, per-DUID dispatch,
+interconnector flows, binding constraints, energy balance, and the
+price-setting mechanism) and writes a graded `report.json` and self-contained
+`report.html` under the scenario's `validation/` directory.
+
+Both commands refuse to run with uncommitted changes to the generation code
+so recorded provenance always identifies the code that produced the outputs.
+The 2024-07-28 20:10 interval validates at Grade A; the regression test
+`tests/regression/test_historical_solve_2024_07_28.py` freezes that outcome.
