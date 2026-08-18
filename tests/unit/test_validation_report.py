@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
+import pytest
 from matplotlib.figure import Figure
 
 from pec_lab.domain.results import DispatchResult
@@ -218,6 +219,99 @@ def test_report_json_nempy_version_none_when_unavailable(tmp_path):
         "provenance"
     ]
     assert provenance["nempy_version"] is None
+
+
+@pytest.mark.parametrize("malformed", ["{not valid json", "[]"])
+def test_malformed_solve_metadata_degrades_to_none(tmp_path, malformed):
+    # solve_metadata.json is an optional convenience input (unlike required
+    # git provenance) — a malformed file must degrade, not fail the render
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "solve_metadata.json").write_text(malformed, encoding="utf-8")
+
+    out = _write(tmp_path)
+
+    provenance = json.loads((out / "report.json").read_text(encoding="utf-8"))[
+        "provenance"
+    ]
+    assert provenance["nempy_version"] is None
+
+
+def test_writer_fails_closed_on_git_error_without_partial_artifacts(
+    tmp_path, monkeypatch
+):
+    # provenance-bearing artifacts must not render with silently-missing
+    # provenance (same fail-closed rule as the manifest layer)
+    def _raise(*args, **kwargs):
+        raise RuntimeError("Cannot identify the generation-code commit: boom")
+
+    monkeypatch.setattr(
+        "pec_lab.validation.report.generation_code_commit", _raise
+    )
+
+    with pytest.raises(RuntimeError, match="generation-code commit"):
+        _write(tmp_path)
+
+    assert not (tmp_path / "validation").exists()
+
+
+# ---------------------------------------------------------------------------
+# NaN / inf / pandas-scalar sanitisation
+# ---------------------------------------------------------------------------
+
+
+def _non_finite_evidence() -> ValidationEvidence:
+    """Evidence shaped like real degenerate cases: NaN metrics (SA1 absent,
+    empty interconnector frame), inf metric (actual SA RRP of 0), a NaN table
+    cell, a pd.NA cell, and Timestamp/NaT cells."""
+    evidence = _evidence()
+    evidence.metrics["sa_price_actual"] = float("nan")
+    evidence.metrics["max_ic_delta_mw"] = float("nan")
+    evidence.metrics["sa_price_delta_pct"] = float("inf")
+    evidence.metrics["neg_inf_check"] = float("-inf")
+    evidence.price_comparison.loc[1, "actual_rrp"] = float("nan")
+    evidence.energy_balance["residual"] = pd.array(
+        [pd.NA, 0.0], dtype="object"
+    )
+    evidence.marginal_analysis["as_at"] = pd.Series(
+        [pd.Timestamp("2024-07-28T20:10:00"), pd.NaT]
+    )
+    return evidence
+
+
+def test_report_json_sanitises_non_finite_and_pandas_values(tmp_path):
+    out = _write(tmp_path, evidence=_non_finite_evidence())
+
+    text = (out / "report.json").read_text(encoding="utf-8")
+
+    def _reject_constant(token):  # bare NaN/Infinity tokens are not strict JSON
+        raise AssertionError(f"non-strict JSON constant in report.json: {token}")
+
+    payload = json.loads(text, parse_constant=_reject_constant)
+    metrics = payload["metrics"]
+    assert metrics["sa_price_actual"] is None  # NaN -> null (not evaluated)
+    assert metrics["max_ic_delta_mw"] is None
+    # inf is "infinitely wrong", the opposite of "not evaluated" — it must
+    # be serialised distinguishably from null
+    assert metrics["sa_price_delta_pct"] == "Infinity"
+    assert metrics["neg_inf_check"] == "-Infinity"
+    tables = payload["tables"]
+    assert tables["price_comparison"][1]["actual_rrp"] is None  # NaN cell
+    assert tables["energy_balance"][0]["residual"] is None  # pd.NA cell
+    assert tables["marginal_analysis"][0]["as_at"] == "2024-07-28T20:10:00"
+    assert tables["marginal_analysis"][1]["as_at"] is None  # NaT cell
+
+
+def test_report_html_renders_non_finite_and_pandas_values(tmp_path):
+    out = _write(tmp_path, evidence=_non_finite_evidence())
+
+    html = (out / "report.html").read_text(encoding="utf-8")
+    assert "\u2014" in html  # NaN / pd.NA / NaT cells render as em-dash
+    assert "<td>Infinity</td>" in html  # inf clearly labelled, not bare "inf"
+    assert "<td>-Infinity</td>" in html
+    assert "<td>inf</td>" not in html
+    assert "<td>-inf</td>" not in html
+    assert "2024-07-28T20:10:00" in html  # Timestamp rendered as ISO string
 
 
 # ---------------------------------------------------------------------------

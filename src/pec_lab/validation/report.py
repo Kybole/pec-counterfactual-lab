@@ -135,23 +135,45 @@ def _figure_to_data_uri(figure: Figure) -> str:
 
 
 def _jsonable(value: Any) -> Any:
-    """Convert numpy scalars / NaN to JSON-native values, recursively."""
+    """Convert numpy/pandas scalars and non-finite floats to JSON-native
+    values, recursively.
+
+    NaN and pandas missing markers (``pd.NA``/``pd.NaT``) mean "not
+    evaluated" and map to ``null``. Infinity means "infinitely wrong" — the
+    opposite signal — so it is kept distinguishable as the string sentinels
+    ``"Infinity"``/``"-Infinity"``. Timestamps become ISO strings.
+    """
     if isinstance(value, dict):
         return {key: _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
+    if value is pd.NA or value is pd.NaT:
+        return None
+    if isinstance(value, pd.Timestamp):
+        return value.isoformat()
     if isinstance(value, np.generic):
         value = value.item()
-    if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
-        return None
+    if isinstance(value, float):
+        if math.isnan(value):
+            return None
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
     return value
 
 
 def _read_solve_metadata_nempy_version(scenario_dir: Path) -> str | None:
+    """Best-effort read of an *optional* convenience input; malformed or
+    unreadable metadata degrades to ``None`` (unlike required git provenance,
+    which fails closed)."""
     metadata_path = scenario_dir / "model" / "solve_metadata.json"
     if not metadata_path.is_file():
         return None
-    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(metadata, dict):
+        return None
     version = metadata.get("nempy_version")
     return str(version) if version is not None else None
 
@@ -161,11 +183,11 @@ def _build_provenance(
 ) -> dict[str, Any]:
     if nempy_version is None:
         nempy_version = _read_solve_metadata_nempy_version(scenario_dir)
-    try:
-        project_commit = generation_code_commit()
-    except RuntimeError:
-        # a report render must not fail on git trouble; absence is recorded
-        project_commit = None
+    # Fail closed on git errors, matching the manifest layer's precedent:
+    # a provenance-bearing artifact must not render with silently-missing
+    # provenance. `generation_code_commit()` itself returns None only in
+    # git-unavailable environments and raises on actual git failures.
+    project_commit = generation_code_commit()
     return {
         "project_commit": project_commit,
         "nempy_version": nempy_version,
@@ -218,11 +240,21 @@ img { max-width: 100%; border: 1px solid #e0e0e0; margin: 0.4em 0; }
 
 
 def _format_cell(value: Any) -> str:
-    if value is None or (isinstance(value, float) and math.isnan(value)):
+    if (
+        value is None
+        or value is pd.NA
+        or value is pd.NaT
+        or (isinstance(value, float) and math.isnan(value))
+    ):
         return "—"
     if isinstance(value, (bool, np.bool_)):
         return "yes" if value else "no"
+    if isinstance(value, pd.Timestamp):
+        return value.isoformat()
     if isinstance(value, (float, np.floating)):
+        if math.isinf(value):
+            # label infinity explicitly, consistent with the JSON sentinel
+            return "Infinity" if value > 0 else "-Infinity"
         return f"{value:,.2f}"
     return html.escape(str(value))
 
@@ -314,17 +346,20 @@ def write_validation_report(
     ``nempy_version`` may be passed explicitly; otherwise it is read from
     ``scenario_dir/model/solve_metadata.json`` when that file exists. Returns
     the ``validation/`` output directory containing both files.
+
+    Raises :class:`RuntimeError` when git provenance cannot be established
+    (fail closed, per the manifest-layer precedent). Both artifacts are
+    fully rendered in memory before anything is written, so a provenance or
+    rendering failure leaves no partial output behind.
     """
     scenario_dir = Path(scenario_dir)
     output_dir = scenario_dir / "validation"
-    output_dir.mkdir(parents=True, exist_ok=True)
 
     payload = _build_report_payload(evidence, grade, result, scenario_dir, nempy_version)
-    (output_dir / "report.json").write_text(
-        json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-    (output_dir / "report.html").write_text(
-        _render_html(evidence, grade, payload["provenance"]), encoding="utf-8"
-    )
+    json_text = json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    html_text = _render_html(evidence, grade, payload["provenance"])
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "report.json").write_text(json_text, encoding="utf-8")
+    (output_dir / "report.html").write_text(html_text, encoding="utf-8")
     return output_dir
