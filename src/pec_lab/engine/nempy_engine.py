@@ -11,6 +11,7 @@ sqlite database produced by ``build_solver_database``.
 from __future__ import annotations
 
 import sqlite3
+from importlib.metadata import version as _distribution_version
 from pathlib import Path
 
 import pandas as pd
@@ -48,6 +49,30 @@ _FAST_START_RAMP_COLUMNS = [
     "time_since_end_of_mode_two",
     "min_loading",
 ]
+
+
+def nempy_version() -> str:
+    """Installed nempy distribution version.
+
+    Exposed from the engine adapter so provenance writers outside
+    ``engine/`` never touch nempy directly (AGENTS.md rule 7).
+    """
+    return _distribution_version("nempy")
+
+
+def xml_cache_file_name(cache_dir: Path, interval_string: str) -> str:
+    """NEMDE XML cache file name nempy resolves for an interval.
+
+    Returns the on-disk name when present (which may be the ``_OCD``
+    variant), otherwise the canonical plain ``.loaded`` name the solve
+    would require. Never downloads.
+    """
+    manager = xml_cache.XMLCacheManager(str(cache_dir))
+    manager.interval = interval_string
+    name = manager.get_file_name()
+    if not (Path(cache_dir) / name).exists():
+        name = name.replace("_OCD.loaded", ".loaded")
+    return name
 
 
 def _make_xml_cache_manager(

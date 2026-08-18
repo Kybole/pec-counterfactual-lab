@@ -33,11 +33,27 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+# Downstream pipeline outputs written inside a frozen scenario after the
+# freeze (solver model outputs, validation reports). They are not part of the
+# frozen fixture and must not be treated as freeze conflicts on a re-run.
+_GENERATED_OUTPUT_DIRS = frozenset({"model", "validation"})
+
+
+def _frozen_relative_paths(root: Path, *, directories: bool) -> list[Path]:
+    matcher = Path.is_dir if directories else Path.is_file
+    return sorted(
+        path.relative_to(root)
+        for path in root.rglob("*")
+        if matcher(path)
+        and path.relative_to(root).parts[0] not in _GENERATED_OUTPUT_DIRS
+    )
+
+
 def _same_tree(left: Path, right: Path) -> bool:
-    left_files = sorted(path.relative_to(left) for path in left.rglob("*") if path.is_file())
-    right_files = sorted(path.relative_to(right) for path in right.rglob("*") if path.is_file())
-    left_dirs = sorted(path.relative_to(left) for path in left.rglob("*") if path.is_dir())
-    right_dirs = sorted(path.relative_to(right) for path in right.rglob("*") if path.is_dir())
+    left_files = _frozen_relative_paths(left, directories=False)
+    right_files = _frozen_relative_paths(right, directories=False)
+    left_dirs = _frozen_relative_paths(left, directories=True)
+    right_dirs = _frozen_relative_paths(right, directories=True)
     return (
         bool(left_files)
         and left_files == right_files

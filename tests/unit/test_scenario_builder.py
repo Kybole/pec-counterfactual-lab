@@ -166,6 +166,57 @@ def test_frozen_tree_rejects_a_directory_only_existing_target(tmp_path: Path):
         _install_frozen_tree(staged, target)
 
 
+def test_frozen_rerun_tolerates_model_and_validation_outputs(tmp_path: Path):
+    """Downstream model/validation outputs inside a frozen scenario must not
+    be treated as freeze conflicts when the freeze path is re-run."""
+    window, selection, diagnostics, tables, nemde, manifest = _scenario_inputs()
+    folder = write_scenario_fixture(
+        "2024-07-28-sa-scarcity", window, selection, diagnostics, tables, nemde, manifest, tmp_path
+    )
+    model_dir = folder / "model"
+    model_dir.mkdir()
+    (model_dir / "energy_prices.parquet").write_bytes(b"model output bytes")
+    validation_dir = folder / "validation"
+    validation_dir.mkdir()
+    (validation_dir / "report.json").write_text('{"grade": "A"}\n', encoding="utf-8")
+
+    rerun = write_scenario_fixture(
+        "2024-07-28-sa-scarcity", window, selection, diagnostics, tables, nemde, manifest, tmp_path
+    )
+
+    assert rerun == folder
+    assert (model_dir / "energy_prices.parquet").read_bytes() == b"model output bytes"
+    assert (validation_dir / "report.json").read_text(encoding="utf-8") == '{"grade": "A"}\n'
+    assert (folder / "scenario.yaml").exists()
+
+
+def test_frozen_rerun_still_rejects_conflicting_frozen_bytes_alongside_outputs(tmp_path: Path):
+    window, selection, diagnostics, tables, nemde, manifest = _scenario_inputs()
+    folder = write_scenario_fixture(
+        "2024-07-28-sa-scarcity", window, selection, diagnostics, tables, nemde, manifest, tmp_path
+    )
+    (folder / "model").mkdir()
+    (folder / "model" / "energy_prices.parquet").write_bytes(b"model output bytes")
+    conflicting_selection = SelectionResult(
+        selection.selected_interval,
+        0.8,
+        selection.top_candidates,
+        "conflicting selection",
+    )
+
+    with pytest.raises(FileExistsError, match="Frozen scenario already exists with different bytes"):
+        write_scenario_fixture(
+            "2024-07-28-sa-scarcity",
+            window,
+            conflicting_selection,
+            diagnostics,
+            tables,
+            nemde,
+            manifest,
+            tmp_path,
+        )
+
+
 def test_scenario_builder_caps_selection_candidates_at_five(tmp_path: Path):
     candidate_window = EventWindow(date(2024, 7, 28), parse_hhmm("17:00"), parse_hhmm("17:25"))
     window, selection, diagnostics, tables, nemde, manifest = _scenario_inputs(
