@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import tempfile
 from datetime import date, datetime
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import pandas as pd
 from nempy.historical_inputs import mms_db
 
+from pec_lab.data import manifest as manifest_provenance
 from pec_lab.data.mms import parse_mms_zip
 
 
@@ -99,12 +102,110 @@ def _allow_repeated_loss_model_rows(
         connection.execute(f'CREATE TABLE "{table_name}" ({columns})')
 
 
+def solver_db_manifest_path(db_path: Path) -> Path:
+    """Sidecar manifest recording the provenance of a built solver database."""
+    db_path = Path(db_path)
+    return db_path.with_name(db_path.name + ".manifest.json")
+
+
+def _nempy_package_version() -> str | None:
+    try:
+        return version("nempy")
+    except PackageNotFoundError:
+        return None
+
+
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        dir=path.parent,
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(temporary_name, path)
+    except BaseException:
+        Path(temporary_name).unlink(missing_ok=True)
+        raise
+
+
+def _current_zip_hashes(zip_paths: dict[str, Path]) -> dict[str, str | None]:
+    return {
+        table_name: (
+            manifest_provenance.sha256_file(Path(path))
+            if Path(path).exists()
+            else None
+        )
+        for table_name, path in zip_paths.items()
+    }
+
+
+def verify_solver_database_reuse(
+    db_path: Path, zip_paths: dict[str, Path], event_day: date
+) -> tuple[str | None, dict[str, str | None]]:
+    """Decide whether an existing solver database may be reused.
+
+    Returns ``(rebuild_reason, current_zip_hashes_by_table)``. A ``None``
+    reason means the sidecar manifest proves the database was built by this
+    code from exactly the zips currently on disk for ``event_day``; any other
+    value names why the database must be rebuilt instead of trusted.
+    """
+    db_path = Path(db_path)
+    current_hashes = _current_zip_hashes(zip_paths)
+    if not db_path.exists():
+        return "database_missing", current_hashes
+
+    sidecar_path = solver_db_manifest_path(db_path)
+    if not sidecar_path.exists():
+        return "sidecar_missing", current_hashes
+    try:
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        recorded_day = sidecar["event_day"]
+        recorded_tables = sidecar["solver_mms_tables"]
+        recorded_zips = sidecar["source_zips"]
+        if not isinstance(recorded_zips, dict) or not all(
+            isinstance(entry, dict) for entry in recorded_zips.values()
+        ):
+            return "sidecar_unreadable", current_hashes
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+        return "sidecar_unreadable", current_hashes
+
+    if recorded_day != event_day.isoformat():
+        return "event_day_mismatch", current_hashes
+    if set(recorded_tables) != set(SOLVER_MMS_TABLES) or set(recorded_zips) != set(
+        SOLVER_MMS_TABLES
+    ):
+        return "table_set_mismatch", current_hashes
+
+    for table_name in SOLVER_MMS_TABLES:
+        zip_path = Path(zip_paths[table_name])
+        if current_hashes[table_name] is None:
+            return f"zip_missing:{zip_path.name}", current_hashes
+        entry = recorded_zips[table_name]
+        if (
+            entry.get("filename") != zip_path.name
+            or entry.get("sha256") != current_hashes[table_name]
+        ):
+            return f"zip_hash_mismatch:{zip_path.name}", current_hashes
+    return None, current_hashes
+
+
 def build_solver_database(
     zip_paths: dict[str, Path], db_path: Path, event_day: date
 ) -> Path:
-    """Build a nempy-readable sqlite database from immutable local MMSDM zips."""
+    """Build a nempy-readable sqlite database from immutable local MMSDM zips.
+
+    Alongside the database a ``<name>.manifest.json`` sidecar is written
+    recording exactly which source zip bytes, table set and generation code
+    produced it, so later runs can verify reuse instead of trusting bare
+    existence.
+    """
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    sidecar_path = solver_db_manifest_path(db_path)
+    source_zips: dict[str, dict[str, str]] = {}
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{db_path.name}.",
         suffix=".tmp",
@@ -121,7 +222,14 @@ def build_solver_database(
             _allow_repeated_loss_model_rows(connection, manager)
 
             for table_name in SOLVER_MMS_TABLES:
-                frame = parse_mms_zip(Path(zip_paths[table_name]), table_name)
+                zip_path = Path(zip_paths[table_name])
+                # Hash immediately before parsing so the sidecar records the
+                # same bytes the database is built from.
+                source_zips[table_name] = {
+                    "filename": zip_path.name,
+                    "sha256": manifest_provenance.sha256_file(zip_path),
+                }
+                frame = parse_mms_zip(zip_path, table_name)
                 if (
                     table_name in _MARKET_DAY_TABLES
                     and "INTERVENTION" in frame.columns
@@ -154,9 +262,26 @@ def build_solver_database(
             connection.commit()
         finally:
             connection.close()
+        # Ordering: remove any stale sidecar BEFORE swapping the database in,
+        # and write the fresh sidecar only AFTER the swap. A crash therefore
+        # leaves either the old consistent (database, sidecar) pair, or a
+        # database with no sidecar at all - which the reuse path treats as
+        # unverified and rebuilds. No crash window can pair a database with a
+        # sidecar describing different source bytes.
+        sidecar_path.unlink(missing_ok=True)
         os.replace(temporary_path, db_path)
     except BaseException:
         temporary_path.unlink(missing_ok=True)
         raise
 
+    _write_json_atomic(
+        sidecar_path,
+        {
+            "event_day": event_day.isoformat(),
+            "generation_code_commit": manifest_provenance.generation_code_commit(),
+            "nempy_version": _nempy_package_version(),
+            "solver_mms_tables": list(SOLVER_MMS_TABLES),
+            "source_zips": source_zips,
+        },
+    )
     return db_path

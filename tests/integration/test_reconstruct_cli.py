@@ -2,6 +2,7 @@
 CLI tests: dirty-generation-input rejection plus an offline happy path with
 a fake engine substituted for the nempy default."""
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -12,10 +13,44 @@ import pytest
 import yaml
 
 from pec_lab.cli.reconstruct import main
+from pec_lab.data.catalog import mms_monthly_archive
+from pec_lab.data.download import archive_path
+from pec_lab.data.mms_db import SOLVER_MMS_TABLES, solver_db_manifest_path
 from pec_lab.domain.results import DispatchResult
 
 EVENT_DAY = "2024-07-28"
 SELECTED_INTERVAL = "2024-07-28T20:10:00+10:00"
+
+
+def _install_verified_solver_db(raw_root: Path, db_path: Path) -> None:
+    """A reusable DB now requires the raw zips plus a matching sidecar."""
+    source_zips = {}
+    for table in SOLVER_MMS_TABLES:
+        path = archive_path(mms_monthly_archive(table, 2024, 7), raw_root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = f"zip-for-{table}".encode()
+        path.write_bytes(payload)
+        source_zips[table] = {
+            "filename": path.name,
+            "sha256": hashlib.sha256(payload).hexdigest(),
+        }
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_path.write_bytes(b"solver db")
+    solver_db_manifest_path(db_path).write_text(
+        json.dumps(
+            {
+                "event_day": EVENT_DAY,
+                "generation_code_commit": "sidecarcommit",
+                "nempy_version": "3.0.3",
+                "solver_mms_tables": list(SOLVER_MMS_TABLES),
+                "source_zips": source_zips,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -133,10 +168,10 @@ def test_cli_reconstructs_scenario_offline_with_substituted_engine(
     tmp_path: Path, monkeypatch, capsys
 ):
     scenario_dir = _write_frozen_scenario(tmp_path / "scenarios")
+    raw_root = tmp_path / "data" / "raw"
     cache_root = tmp_path / "data" / "cache"
     db_path = cache_root / "solver" / EVENT_DAY / "mms.db"
-    db_path.parent.mkdir(parents=True)
-    db_path.write_bytes(b"solver db")
+    _install_verified_solver_db(raw_root, db_path)
 
     monkeypatch.setattr(
         "pec_lab.cli.reconstruct.assert_clean_generation_inputs", lambda: None
@@ -155,7 +190,7 @@ def test_cli_reconstructs_scenario_offline_with_substituted_engine(
             "--scenario",
             str(scenario_dir),
             "--raw-root",
-            str(tmp_path / "data" / "raw"),
+            str(raw_root),
             "--cache-root",
             str(cache_root),
         ],
@@ -171,6 +206,7 @@ def test_cli_reconstructs_scenario_offline_with_substituted_engine(
     assert metadata["interval"] == "2024/07/28 20:10:00"
     assert metadata["solver_name"] == "fake-solver"
     assert metadata["db_reused"] is True
+    assert metadata["db_reuse_verification"] == "verified"
     output = capsys.readouterr().out
     assert str(model_dir) in output
     assert "fake-solver" in output

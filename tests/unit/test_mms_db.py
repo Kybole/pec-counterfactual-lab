@@ -1,22 +1,29 @@
 from __future__ import annotations
 
+import json
+import shutil
 import sqlite3
 from datetime import date
+from importlib.metadata import version
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 import pytest
 from nempy.historical_inputs import mms_db as nempy_mms_db
 
+from pec_lab.data.manifest import sha256_file
 from pec_lab.data.mms_db import (
     SOLVER_MMS_TABLES,
     _allow_repeated_loss_model_rows,
     build_solver_database,
+    solver_db_manifest_path,
+    verify_solver_database_reuse,
 )
 
 
 FIXTURES = Path("tests/fixtures/mms")
 INTERVAL = "2024/07/28 20:10:00"
+EVENT_DAY = date(2024, 7, 28)
 
 
 def fixture_zip_paths() -> dict[str, Path]:
@@ -200,11 +207,12 @@ def test_build_solver_database_replaces_an_existing_cache(tmp_path: Path):
         connection.close()
 
 
-def test_failing_rebuild_leaves_existing_database_intact(tmp_path: Path):
+def test_failing_rebuild_leaves_existing_database_and_sidecar_intact(tmp_path: Path):
     db_path = build_solver_database(
         fixture_zip_paths(), tmp_path / "mms.db", date(2024, 7, 28)
     )
     original_database = db_path.read_bytes()
+    original_sidecar = solver_db_manifest_path(db_path).read_bytes()
     corrupt_zip = tmp_path / "corrupt.zip"
     corrupt_zip.write_bytes(b"not a zip archive")
     zip_paths = fixture_zip_paths()
@@ -214,3 +222,150 @@ def test_failing_rebuild_leaves_existing_database_intact(tmp_path: Path):
         build_solver_database(zip_paths, db_path, date(2024, 7, 28))
 
     assert db_path.read_bytes() == original_database
+    assert solver_db_manifest_path(db_path).read_bytes() == original_sidecar
+
+
+def _copied_fixture_zip_paths(destination: Path) -> dict[str, Path]:
+    destination.mkdir(parents=True, exist_ok=True)
+    copied = {}
+    for table_name, source in fixture_zip_paths().items():
+        target = destination / source.name
+        shutil.copyfile(source, target)
+        copied[table_name] = target
+    return copied
+
+
+def test_build_writes_sidecar_manifest_describing_the_database(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(
+        "pec_lab.data.manifest.generation_code_commit", lambda: "testcommit"
+    )
+    zip_paths = fixture_zip_paths()
+
+    db_path = build_solver_database(zip_paths, tmp_path / "mms.db", EVENT_DAY)
+
+    sidecar_path = solver_db_manifest_path(db_path)
+    assert sidecar_path == tmp_path / "mms.db.manifest.json"
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar["event_day"] == "2024-07-28"
+    assert sidecar["generation_code_commit"] == "testcommit"
+    assert sidecar["nempy_version"] == version("nempy")
+    assert sidecar["solver_mms_tables"] == list(SOLVER_MMS_TABLES)
+    assert sidecar["source_zips"] == {
+        table_name: {"filename": path.name, "sha256": sha256_file(path)}
+        for table_name, path in zip_paths.items()
+    }
+
+
+def test_verify_accepts_a_database_matching_its_sidecar(tmp_path: Path):
+    zip_paths = fixture_zip_paths()
+    db_path = build_solver_database(zip_paths, tmp_path / "mms.db", EVENT_DAY)
+
+    reason, current_hashes = verify_solver_database_reuse(
+        db_path, zip_paths, EVENT_DAY
+    )
+
+    assert reason is None
+    assert current_hashes == {
+        table_name: sha256_file(path) for table_name, path in zip_paths.items()
+    }
+
+
+def test_verify_reports_a_missing_database(tmp_path: Path):
+    reason, current_hashes = verify_solver_database_reuse(
+        tmp_path / "mms.db", fixture_zip_paths(), EVENT_DAY
+    )
+
+    assert reason == "database_missing"
+    assert set(current_hashes) == set(SOLVER_MMS_TABLES)
+
+
+def test_verify_rejects_a_database_without_a_sidecar(tmp_path: Path):
+    db_path = build_solver_database(
+        fixture_zip_paths(), tmp_path / "mms.db", EVENT_DAY
+    )
+    solver_db_manifest_path(db_path).unlink()
+
+    reason, _ = verify_solver_database_reuse(db_path, fixture_zip_paths(), EVENT_DAY)
+
+    assert reason == "sidecar_missing"
+
+
+def test_verify_rejects_an_unreadable_sidecar(tmp_path: Path):
+    db_path = build_solver_database(
+        fixture_zip_paths(), tmp_path / "mms.db", EVENT_DAY
+    )
+    solver_db_manifest_path(db_path).write_text("not json", encoding="utf-8")
+
+    reason, _ = verify_solver_database_reuse(db_path, fixture_zip_paths(), EVENT_DAY)
+
+    assert reason == "sidecar_unreadable"
+
+
+def test_verify_rejects_a_sidecar_missing_required_keys(tmp_path: Path):
+    db_path = build_solver_database(
+        fixture_zip_paths(), tmp_path / "mms.db", EVENT_DAY
+    )
+    solver_db_manifest_path(db_path).write_text(
+        json.dumps({"event_day": "2024-07-28"}), encoding="utf-8"
+    )
+
+    reason, _ = verify_solver_database_reuse(db_path, fixture_zip_paths(), EVENT_DAY)
+
+    assert reason == "sidecar_unreadable"
+
+
+def test_verify_rejects_an_event_day_mismatch(tmp_path: Path):
+    db_path = build_solver_database(
+        fixture_zip_paths(), tmp_path / "mms.db", EVENT_DAY
+    )
+
+    reason, _ = verify_solver_database_reuse(
+        db_path, fixture_zip_paths(), date(2024, 7, 27)
+    )
+
+    assert reason == "event_day_mismatch"
+
+
+def test_verify_rejects_a_table_set_mismatch(tmp_path: Path):
+    db_path = build_solver_database(
+        fixture_zip_paths(), tmp_path / "mms.db", EVENT_DAY
+    )
+    sidecar_path = solver_db_manifest_path(db_path)
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    sidecar["solver_mms_tables"] = sidecar["solver_mms_tables"][:-1]
+    sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
+
+    reason, _ = verify_solver_database_reuse(db_path, fixture_zip_paths(), EVENT_DAY)
+
+    assert reason == "table_set_mismatch"
+
+
+def test_verify_rejects_a_missing_source_zip(tmp_path: Path):
+    db_path = build_solver_database(
+        fixture_zip_paths(), tmp_path / "mms.db", EVENT_DAY
+    )
+    zip_paths = fixture_zip_paths()
+    zip_paths["DISPATCHLOAD"] = tmp_path / "absent_dispatchload.zip"
+
+    reason, _ = verify_solver_database_reuse(db_path, zip_paths, EVENT_DAY)
+
+    assert reason == "zip_missing:absent_dispatchload.zip"
+
+
+def test_mutated_zip_fails_verification_until_rebuild(tmp_path: Path):
+    zip_paths = _copied_fixture_zip_paths(tmp_path / "zips")
+    db_path = build_solver_database(zip_paths, tmp_path / "mms.db", EVENT_DAY)
+    _write_dual_intervention_dispatchload(zip_paths["DISPATCHLOAD"])
+
+    reason, _ = verify_solver_database_reuse(db_path, zip_paths, EVENT_DAY)
+    assert reason == f"zip_hash_mismatch:{zip_paths['DISPATCHLOAD'].name}"
+
+    build_solver_database(zip_paths, db_path, EVENT_DAY)
+
+    reason_after_rebuild, current_hashes = verify_solver_database_reuse(
+        db_path, zip_paths, EVENT_DAY
+    )
+    assert reason_after_rebuild is None
+    assert current_hashes["DISPATCHLOAD"] == sha256_file(zip_paths["DISPATCHLOAD"])
