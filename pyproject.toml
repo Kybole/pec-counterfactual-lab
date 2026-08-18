@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "Source-backed NEM historical reconstruction and Project EnergyConnect counterfactual research tools"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+  # matplotlib: render validation diagnostics; standard scientific plotting; no second dataframe stack
+  "matplotlib>=3.8,<4",
   "nempy>=3.0,<4",
   "pandas>=2.2,<3",
   "pyarrow>=17",
